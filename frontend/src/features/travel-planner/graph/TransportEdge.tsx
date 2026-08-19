@@ -1,5 +1,5 @@
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, type EdgeProps } from '@xyflow/react';
-import { Plane, Route } from 'lucide-react';
+import { CircleCheck, Plane, Route } from 'lucide-react';
 import styled from 'styled-components';
 
 import type { TransportEdgeData } from '@/domain/travel-graph/types';
@@ -27,6 +27,7 @@ export function TransportEdge({ data, ...props }: TransportEdgeProps) {
         >
           {data.mode === 'transfer' ? <Route size={13} /> : <Plane size={13} />}
           <span>{data.label}</span>
+          {selected && <CircleCheck className="confirmation" size={12} aria-label="Входит в выбранный маршрут" />}
           {data.price && <b>{data.price}</b>}
           {data.duration && <small>{data.duration}</small>}
         </EdgeCard>
@@ -59,5 +60,9 @@ const EdgeCard = styled.div<{ $selected: boolean }>`
     color: #7d899b;
     font-size: 9px;
     white-space: nowrap;
+  }
+
+  .confirmation {
+    flex: 0 0 auto;
   }
 `;

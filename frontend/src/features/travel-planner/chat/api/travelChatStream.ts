@@ -1,6 +1,4 @@
-export type TravelGraphPatch = {
-  selectedRoute?: 'bangkok-phuket' | 'phuket-only';
-};
+import type { TravelGraphPatch } from '@/domain/travel-graph/types';
 
 export type TravelChatStreamEvent =
   | { type: 'assistant.delta'; text: string }
@@ -36,6 +34,21 @@ function getMockEvents(message: string): TravelChatStreamEvent[] {
       { type: 'assistant.delta', text: 'Добавляю Бангкок перед Пхукетом: оставим 2–3 ночи в городе, а остальное время — у моря.' },
       { type: 'graph.patch', patch: { selectedRoute: 'bangkok-phuket' } },
       { type: 'assistant.delta', text: ' В графе появился внутренний перелёт и общий блок отелей на Пхукете.' },
+      { type: 'done' },
+    ];
+  }
+
+  if (normalized.includes('дешев') || normalized.includes('6 000')) {
+    return [
+      { type: 'assistant.delta', text: 'Ограничиваю отели бюджетом до 6 000 ₽ за ночь. Транспортные варианты не меняю.' },
+      { type: 'graph.patch', patch: { hotelBudgetMax: 6000 } },
+      { type: 'done' },
+    ];
+  }
+
+  if (normalized.includes('без пересад')) {
+    return [
+      { type: 'assistant.delta', text: 'Оставил в фокусе прямые варианты. Если на выбранную дату их не будет в Tutu, граф покажет это как ограничение, а не как отсутствие маршрута.' },
       { type: 'done' },
     ];
   }

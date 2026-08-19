@@ -5,11 +5,12 @@ import styled from 'styled-components';
 import { Chip } from '@/shared/ui/Chip';
 import { IconButton } from '@/shared/ui/IconButton';
 import { TextInput } from '@/shared/ui/TextInput';
+import type { TravelGraphPatch } from '@/domain/travel-graph/types';
 
 import { streamTravelChat } from './api/travelChatStream';
 
 type ChatPanelProps = {
-  onSelectRoute: (route: 'bangkok-phuket' | 'phuket-only') => void;
+  onGraphPatch: (patch: TravelGraphPatch) => void;
 };
 
 type ChatMessage = {
@@ -24,7 +25,7 @@ const initialMessages: ChatMessage[] = [
   { id: 'first-plan', role: 'assistant', content: 'Отлично! Я построил граф вариантов путешествия. Можно сравнить точки входа и постепенно собрать маршрут.' },
 ];
 
-export function ChatPanel({ onSelectRoute }: ChatPanelProps) {
+export function ChatPanel({ onGraphPatch }: ChatPanelProps) {
   const [value, setValue] = useState('');
   const [messages, setMessages] = useState(initialMessages);
   const [isStreaming, setIsStreaming] = useState(false);
@@ -44,7 +45,7 @@ export function ChatPanel({ onSelectRoute }: ChatPanelProps) {
         if (event.type === 'assistant.delta') {
           setMessages(current => current.map(item => item.id === assistantMessageId ? { ...item, content: item.content + event.text } : item));
         }
-        if (event.type === 'graph.patch' && event.patch.selectedRoute) onSelectRoute(event.patch.selectedRoute);
+        if (event.type === 'graph.patch') onGraphPatch(event.patch);
       });
     } catch {
       setMessages(current => current.map(item => item.id === assistantMessageId ? { ...item, content: 'Не удалось получить ответ. Попробуйте ещё раз.' } : item));
@@ -66,8 +67,8 @@ export function ChatPanel({ onSelectRoute }: ChatPanelProps) {
       <Suggestions>
         <Suggestion disabled={isStreaming} onClick={() => void send('Добавить Бангкок')}>Добавить Бангкок</Suggestion>
         <Suggestion disabled={isStreaming} onClick={() => void send('Хочу больше моря')}>Больше моря</Suggestion>
-        <Suggestion>Подешевле</Suggestion>
-        <Suggestion>Без пересадок</Suggestion>
+        <Suggestion disabled={isStreaming} onClick={() => void send('Подешевле: отель до 6 000 ₽ за ночь')}>Подешевле</Suggestion>
+        <Suggestion disabled={isStreaming} onClick={() => void send('Без пересадок')}>Без пересадок</Suggestion>
       </Suggestions>
       <Composer>
         <AttachButton aria-label="Прикрепить файл" size="s" variant="ghost"><Paperclip size={16} /></AttachButton>

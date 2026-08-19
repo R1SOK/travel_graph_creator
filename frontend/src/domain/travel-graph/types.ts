@@ -20,3 +20,18 @@ export type TransportEdgeData = {
   status: GraphStatus;
   mode?: 'plane' | 'transfer';
 };
+
+export type RouteScenarioId = 'bangkok-phuket' | 'phuket-only';
+
+export type TravelSelections = {
+  fareId?: string;
+  hotelId?: string;
+  rateId?: string;
+  routeId?: RouteScenarioId;
+  transportOfferId?: string;
+};
+
+export type TravelGraphPatch = {
+  selectedRoute?: RouteScenarioId;
+  hotelBudgetMax?: number;
+};
