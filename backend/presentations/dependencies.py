@@ -11,12 +11,16 @@ from services.travel_stream import (
     TravelStreamService,
     mock_travel_stream_service,
 )
+from services.travel_planner.service import langgraph_travel_stream_service
+from settings.settings import settings
 
 SessionDep = Annotated[AsyncSession, Depends(get_db)]
 
 
 def get_travel_stream_service() -> TravelStreamService:
-    return mock_travel_stream_service
+    if settings.TRAVEL_STREAM_USE_MOCKS:
+        return mock_travel_stream_service
+    return langgraph_travel_stream_service
 
 
 TravelStreamServiceDep = Annotated[
