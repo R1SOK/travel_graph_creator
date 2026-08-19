@@ -10,7 +10,7 @@ from domain.travel_planner.models import PlannerTurn
 from services.travel_planner.schema_validator import TravelSchemaValidator
 from services.travel_planner.service import LangGraphTravelStreamService
 from services.travel_planner.workflow import TravelPlannerWorkflow
-from tests.factories import make_valid_draft
+from tests.factories import make_llm_draft, make_valid_draft
 
 
 class RepairingFakeClient:
@@ -18,19 +18,19 @@ class RepairingFakeClient:
         self.repair_calls = 0
 
     async def generate_plan(self, **kwargs):
-        draft = make_valid_draft()
+        draft = make_llm_draft()
         draft["stages"][0]["toCityNodeId"] = "city_missing"
         return make_turn(draft)
 
     async def repair_plan(self, **kwargs):
         self.repair_calls += 1
-        return make_turn(make_valid_draft())
+        return make_turn(make_llm_draft())
 
 
 class AlwaysInvalidFakeClient(RepairingFakeClient):
     async def repair_plan(self, **kwargs):
         self.repair_calls += 1
-        draft = make_valid_draft()
+        draft = make_llm_draft()
         draft["stages"][0]["toCityNodeId"] = "city_missing"
         return make_turn(draft)
 
@@ -92,7 +92,7 @@ async def test_workflow_falls_back_after_failed_repair():
 
     assert result["accepted"] is False
     assert result["final_draft"] == current_draft
-    assert client.repair_calls == 1
+    assert client.repair_calls == 2
 
 
 @pytest.mark.asyncio

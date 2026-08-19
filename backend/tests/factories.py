@@ -126,3 +126,83 @@ def make_valid_draft() -> dict[str, Any]:
 
 def copy_valid_draft() -> dict[str, Any]:
     return deepcopy(make_valid_draft())
+
+
+def make_llm_draft() -> dict[str, Any]:
+    """Minimal draft as an LLM would return it (no hotelSearchIntent,                                                       
+    no transportIntents, no unresolved, no schemaVersion)."""
+    return {
+        "tripIntent": {
+            "title": "Самара — Пхукет",
+            "tripType": "round_trip",
+            "optimizationGoal": "balanced",
+            "startDate": "2026-09-01",
+            "endDate": "2026-09-10",
+            "dateFlexibilityDays": 0,
+            "currency": "RUB",
+            "budgetTotalMax": None,
+            "notes": "",
+        },
+        "travellers": {
+            "adults": 1,
+            "children": 0,
+            "infants": 0,
+            "childrenAges": [],
+        },
+        "nodes": [
+            {
+                "id": "city_samara",
+                "type": "city",
+                "name": "Самара",
+                "country": "Россия",
+                "role": "origin",
+                "required": True,
+                "visitIntent": {
+                    "arriveOn": None,
+                    "departOn": "2026-09-01",
+                    "nights": 0,
+                    "purpose": "start",
+                    "notes": "",
+                },
+            },
+            {
+                "id": "city_phuket",
+                "type": "city",
+                "name": "Пхукет",
+                "country": "Таиланд",
+                "role": "destination",
+                "required": True,
+                "visitIntent": {
+                    "arriveOn": "2026-09-02",
+                    "departOn": "2026-09-10",
+                    "nights": 8,
+                    "purpose": "stay",
+                    "notes": "Больше моря",
+                },
+            },
+        ],
+        "stages": [
+            {
+                "id": "stage_samara_phuket",
+                "fromCityNodeId": "city_samara",
+                "toCityNodeId": "city_phuket",
+                "orderHint": 0,
+                "departureDate": "2026-09-01",
+                "label": "Самара — Пхукет",
+                "required": True,
+                "transportModes": ["avia"],
+            },
+            {
+                "id": "stage_phuket_samara",
+                "fromCityNodeId": "city_phuket",
+                "toCityNodeId": "city_samara",
+                "orderHint": 1,
+                "departureDate": "2026-09-10",
+                "label": "Пхукет — Самара",
+                "required": True,
+                "transportModes": ["avia"],
+            },
+        ],
+        "routeChoiceGroups": [],
+        "assumptions": [],
+    }

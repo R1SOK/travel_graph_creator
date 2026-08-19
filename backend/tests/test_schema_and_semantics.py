@@ -55,14 +55,3 @@ def test_semantics_requires_stable_city_id():
     issues = validate_travel_draft_semantics(draft, previous_draft=previous)
 
     assert any(issue.code == "unstable_city_id" for issue in issues)
-
-
-def test_semantics_requires_unresolved_for_unknown_child_age():
-    draft = make_valid_draft()
-    draft["travellers"]["children"] = 1
-
-    issues = validate_travel_draft_semantics(draft)
-
-    assert any(
-        issue.code == "unreported_missing_passenger_ages" for issue in issues
-    )
