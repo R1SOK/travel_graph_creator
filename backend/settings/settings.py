@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     DB_POOL_SIZE: int = 5
     DB_MAX_OVERFLOW: int = 10
     DB_ECHO: bool = False
+    
+    ROOT_PATH: str = "/api"
+    
+    MOCK_STREAM_DELAY_MS: int = 120
 
     @property
     def database_url(self) -> str:
