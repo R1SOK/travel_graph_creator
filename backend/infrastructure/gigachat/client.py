@@ -17,6 +17,7 @@ from domain.travel_planner.errors import (
     PlannerConfigurationError,
 )
 from domain.travel_planner.models import PlannerTurn
+from services.travel_planner.draft_hydrator import strip_draft_for_llm
 from infrastructure.gigachat.prompts import build_repair_prompt, build_system_prompt
 from infrastructure.gigachat.response_schema import build_planner_response_schema
 from settings.settings import Settings
@@ -81,10 +82,9 @@ class GigaChatPlannerClient:
         system_content = build_system_prompt()
         if current_draft is not None:
             system_content += (
-                "\nТекущий валидный TravelGraphDraft. Используй его как "
-                "базу и сохраняй стабильные ID:\n"
+                "\nТекущий маршрут. Используй его как базу и сохраняй стабильные ID:\n"
                 + json.dumps(
-                    current_draft,
+                    strip_draft_for_llm(current_draft),
                     ensure_ascii=False,
                     separators=(",", ":"),
                 )

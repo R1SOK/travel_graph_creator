@@ -7,6 +7,7 @@ from langgraph.graph import END, START, StateGraph
 from domain.travel_planner.models import PlannerTurn, ValidationIssue
 from domain.travel_planner.semantic_validation import validate_travel_draft_semantics
 from infrastructure.gigachat.client import GigaChatPlannerClient
+from services.travel_planner.draft_hydrator import hydrate_llm_draft, strip_draft_for_llm
 from services.travel_planner.graph_projection import extract_planning_draft
 from services.travel_planner.schema_validator import TravelSchemaValidator
 from services.travel_planner.state import PlannerState
@@ -33,6 +34,7 @@ class TravelPlannerWorkflow:
         builder = StateGraph(PlannerState)
         builder.add_node("hydrate_context", self._hydrate_context)
         builder.add_node("plan_draft", self._plan_draft)
+        builder.add_node("hydrate_draft", self._hydrate_draft)
         builder.add_node("validate_structure", self._validate_structure)
         builder.add_node("validate_semantics", self._validate_semantics)
         builder.add_node("repair_draft", self._repair_draft)
@@ -41,7 +43,8 @@ class TravelPlannerWorkflow:
 
         builder.add_edge(START, "hydrate_context")
         builder.add_edge("hydrate_context", "plan_draft")
-        builder.add_edge("plan_draft", "validate_structure")
+        builder.add_edge("plan_draft", "hydrate_draft")
+        builder.add_edge("hydrate_draft", "validate_structure")
         builder.add_conditional_edges(
             "validate_structure",
             self._route_after_structure,
@@ -60,7 +63,7 @@ class TravelPlannerWorkflow:
                 "fallback": "fallback_result",
             },
         )
-        builder.add_edge("repair_draft", "validate_structure")
+        builder.add_edge("repair_draft", "hydrate_draft")
         builder.add_edge("accept_result", END)
         builder.add_edge("fallback_result", END)
         return builder.compile()
@@ -85,6 +88,16 @@ class TravelPlannerWorkflow:
             current_draft=state.get("current_draft"),
         )
         return {"planner_result": turn.model_dump(by_alias=True)}
+
+    @staticmethod
+    def _hydrate_draft(state: PlannerState) -> dict[str, Any]:
+        raw = state.get("planner_result")
+        if raw is None:
+            return {}
+        draft = raw.get("draft", {})
+        hydrated = hydrate_llm_draft(
+            draft, previous_draft=state.get("current_draft"))
+        return {"planner_result": {**raw, "draft": hydrated}}
 
     def _validate_structure(self, state: PlannerState) -> dict[str, Any]:
         raw = state.get("planner_result")
@@ -115,10 +128,14 @@ class TravelPlannerWorkflow:
             ValidationIssue.model_validate(item).as_repair_message()
             for item in state.get("validation_errors", [])[:30]
         ]
+        invalid = state.get("planner_result")
+        if isinstance(invalid, dict) and isinstance(invalid.get("draft"), dict):
+            invalid = {**invalid,
+                       "draft": strip_draft_for_llm(invalid["draft"])}
         turn = await self._client.repair_plan(
             history=state["history"],
             current_draft=state.get("current_draft"),
-            invalid_result=state.get("planner_result"),
+            invalid_result=invalid,
             validation_errors=messages,
         )
         return {
@@ -164,7 +181,7 @@ class TravelPlannerWorkflow:
     def _route_after_structure(state: PlannerState) -> RouteAfterValidation:
         if not state.get("validation_errors"):
             return "semantic"
-        if state.get("repair_attempts", 0) < 1:
+        if state.get("repair_attempts", 0) < 2:
             return "repair"
         return "fallback"
 
@@ -174,7 +191,7 @@ class TravelPlannerWorkflow:
     ) -> Literal["accept", "repair", "fallback"]:
         if not state.get("validation_errors"):
             return "accept"
-        if state.get("repair_attempts", 0) < 1:
+        if state.get("repair_attempts", 0) < 2:
             return "repair"
         return "fallback"
 

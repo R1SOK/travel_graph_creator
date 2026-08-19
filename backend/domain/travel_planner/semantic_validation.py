@@ -16,6 +16,17 @@ FORBIDDEN_DRAFT_KEYS = {
     "providerRefs",
 }
 
+TRANSPORT_PLACEHOLDER_CITY_NAMES = {
+    "автобус",
+    "обратно",
+    "переезд",
+    "перелет",
+    "перелёт",
+    "поезд",
+    "транспорт",
+    "туда",
+}
+
 
 def _issue(code: str, path: str, message: str) -> ValidationIssue:
     return ValidationIssue(code=code, path=path, message=message)
@@ -104,12 +115,33 @@ def validate_travel_draft_semantics(
     issues.extend(_validate_stable_city_ids(draft, previous_draft))
 
     nodes = [item for item in draft.get("nodes", []) if isinstance(item, dict)]
-    stages = [item for item in draft.get("stages", []) if isinstance(item, dict)]
+    stages = [item for item in draft.get(
+        "stages", []) if isinstance(item, dict)]
     choice_groups = [
         item
         for item in draft.get("routeChoiceGroups", [])
         if isinstance(item, dict)
     ]
+
+    for index, node in enumerate(nodes):
+        normalized_name = str(node.get("name") or "").strip().casefold()
+        normalized_tokens = set(
+            normalized_name.replace("_", " ").replace("-", " ").split()
+        )
+        if normalized_name in TRANSPORT_PLACEHOLDER_CITY_NAMES or (
+            normalized_tokens
+            and normalized_tokens <= TRANSPORT_PLACEHOLDER_CITY_NAMES
+        ):
+            issues.append(
+                _issue(
+                    "transport_placeholder_city",
+                    f"$.draft.nodes[{index}].name",
+                    (
+                        "Transport must be represented by transportIntents on a "
+                        "stage between real geographic cities, not by a city node"
+                    ),
+                )
+            )
 
     namespaces: list[tuple[str, list[str]]] = [
         ("node", [str(item.get("id")) for item in nodes]),
@@ -130,7 +162,8 @@ def validate_travel_draft_semantics(
             for intent in stage.get("transportIntents", [])
             if isinstance(intent, dict)
         )
-    namespaces.extend([("choice_option", option_ids), ("transport_intent", intent_ids)])
+    namespaces.extend([("choice_option", option_ids),
+                      ("transport_intent", intent_ids)])
     for namespace, values in namespaces:
         for duplicate in sorted(_duplicates(values)):
             issues.append(
@@ -191,7 +224,8 @@ def validate_travel_draft_semantics(
                             f"Unknown stage id: {stage_id}",
                         )
                     )
-            known_stages = [stage_by_id[value] for value in stage_ids if value in stage_by_id]
+            known_stages = [stage_by_id[value]
+                            for value in stage_ids if value in stage_by_id]
             for left, right in zip(known_stages, known_stages[1:]):
                 if left.get("toCityNodeId") != right.get("fromCityNodeId"):
                     issues.append(
@@ -297,59 +331,6 @@ def validate_travel_draft_semantics(
                     f"Expected {expected_ages} ages for children and infants, "
                     f"got {len(ages)}"
                 ),
-            )
-        )
-
-    unresolved_codes = {
-        item.get("code")
-        for item in draft.get("unresolved", [])
-        if isinstance(item, dict)
-    }
-    if trip.get("startDate") is None and "missing_start_date" not in unresolved_codes:
-        issues.append(
-            _issue(
-                "unreported_missing_start_date",
-                "$.draft.unresolved",
-                "Missing startDate must be reported as missing_start_date",
-            )
-        )
-    if (
-        any(stage.get("departureDate") is None for stage in stages)
-        and "missing_stage_date" not in unresolved_codes
-    ):
-        issues.append(
-            _issue(
-                "unreported_missing_stage_date",
-                "$.draft.unresolved",
-                "Missing stage departure dates must be reported as missing_stage_date",
-            )
-        )
-    missing_hotel_dates = any(
-        (node.get("hotelSearchIntent") or {}).get("enabled") is True
-        and (
-            (node.get("visitIntent") or {}).get("arriveOn") is None
-            or (node.get("visitIntent") or {}).get("departOn") is None
-        )
-        for node in nodes
-    )
-    if missing_hotel_dates and "missing_stay_dates" not in unresolved_codes:
-        issues.append(
-            _issue(
-                "unreported_missing_stay_dates",
-                "$.draft.unresolved",
-                "Enabled hotel search without stay dates must report missing_stay_dates",
-            )
-        )
-    if (
-        expected_ages > 0
-        and not ages
-        and "missing_passenger_ages" not in unresolved_codes
-    ):
-        issues.append(
-            _issue(
-                "unreported_missing_passenger_ages",
-                "$.draft.unresolved",
-                "Unknown child ages must be reported as missing_passenger_ages",
             )
         )
 

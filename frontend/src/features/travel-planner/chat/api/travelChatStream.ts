@@ -1,107 +1,79 @@
-export type TravelGraphPatch = {
-  selectedRoute?: 'bangkok-phuket' | 'phuket-only';
+import type { BackendTravelGraph } from '@/domain/travel-graph/backendGraph';
+
+export type TravelChatMessage = {
+  id?: string;
+  role: 'assistant' | 'user';
+  content: string;
+};
+
+export type TravelStreamRequest = {
+  client_request_id?: string;
+  chat_history: TravelChatMessage[];
+  current_graph: BackendTravelGraph | Record<string, unknown>;
 };
 
 export type TravelChatStreamEvent =
-  | { type: 'assistant.delta'; text: string }
-  | { type: 'graph.patch'; patch: TravelGraphPatch }
-  | { type: 'done' }
-  | { type: 'error'; message: string };
+  | { type: 'stream.started'; stream_id: string; protocol_version: string; client_request_id?: string | null }
+  | { type: 'status'; stream_id: string; stage: string; message: string }
+  | { type: 'assistant.delta'; stream_id: string; delta: string }
+  | { type: 'graph.updated'; stream_id: string; mode: 'replace'; graph: unknown }
+  | { type: 'stream.completed'; stream_id: string; finish_reason: 'stop' }
+  | { type: 'stream.error'; stream_id: string; code: string; message: string; retryable: boolean };
 
-type WireEvent = {
-  event: TravelChatStreamEvent['type'];
-  data: Omit<TravelChatStreamEvent, 'type'>;
-};
+const API_BASE_URL = (import.meta.env.VITE_API_URL || '/api').replace(/\/+$/, '');
 
-const encoder = new TextEncoder();
-
-function wait(milliseconds: number) {
-  return new Promise(resolve => window.setTimeout(resolve, milliseconds));
-}
-
-function getMockEvents(message: string): TravelChatStreamEvent[] {
-  const normalized = message.toLowerCase();
-
-  if (normalized.includes('мор') || normalized.includes('пхукет')) {
-    return [
-      { type: 'assistant.delta', text: 'Смещаю фокус на Пхукет: здесь больше пляжного отдыха и можно оставить прямой путь из Самары.' },
-      { type: 'graph.patch', patch: { selectedRoute: 'phuket-only' } },
-      { type: 'assistant.delta', text: ' Обновил цены и отели только для этой ветки.' },
-      { type: 'done' },
-    ];
-  }
-
-  if (normalized.includes('бангкок')) {
-    return [
-      { type: 'assistant.delta', text: 'Добавляю Бангкок перед Пхукетом: оставим 2–3 ночи в городе, а остальное время — у моря.' },
-      { type: 'graph.patch', patch: { selectedRoute: 'bangkok-phuket' } },
-      { type: 'assistant.delta', text: ' В графе появился внутренний перелёт и общий блок отелей на Пхукете.' },
-      { type: 'done' },
-    ];
-  }
-
-  return [
-    { type: 'assistant.delta', text: 'Проверяю этот вариант и обновляю только затронутую часть графа.' },
-    { type: 'done' },
-  ];
-}
-
-function createMockResponse(message: string): Response {
-  const events = getMockEvents(message);
-  const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      for (const streamEvent of events) {
-        await wait(streamEvent.type === 'assistant.delta' ? 360 : 140);
-        const wireEvent: WireEvent = { event: streamEvent.type, data: { ...streamEvent, type: undefined } } as WireEvent;
-        controller.enqueue(encoder.encode(`event: ${wireEvent.event}\ndata: ${JSON.stringify(wireEvent.data)}\n\n`));
-      }
-      controller.close();
-    },
-  });
-
-  return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } });
-}
-
-async function openTravelChatStream(message: string): Promise<Response> {
-  if (import.meta.env.VITE_USE_MOCKS !== 'false') return createMockResponse(message);
-
-  return fetch(`${import.meta.env.VITE_API_URL}/travel/chat/stream`, {
-    method: 'POST',
-    headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message }),
-  });
-}
-
-function parseEvent(rawEvent: string): TravelChatStreamEvent | undefined {
-  const eventName = rawEvent.match(/^event:\s*(.+)$/m)?.[1] as TravelChatStreamEvent['type'] | undefined;
+export function parseTravelStreamEvent(rawEvent: string): TravelChatStreamEvent | undefined {
+  const eventName = rawEvent.match(/^event:\s*(.+)$/m)?.[1]?.trim();
   const rawData = rawEvent.match(/^data:\s*(.+)$/m)?.[1];
   if (!eventName || !rawData) return undefined;
+
+  const supportedEvents = new Set([
+    'stream.started',
+    'status',
+    'assistant.delta',
+    'graph.updated',
+    'stream.completed',
+    'stream.error',
+  ]);
+  if (!supportedEvents.has(eventName)) return undefined;
 
   return { type: eventName, ...JSON.parse(rawData) } as TravelChatStreamEvent;
 }
 
 export async function streamTravelChat(
-  message: string,
+  request: TravelStreamRequest,
   onEvent: (event: TravelChatStreamEvent) => void,
 ): Promise<void> {
-  const response = await openTravelChatStream(message);
-  if (!response.ok || !response.body) throw new Error('Не удалось открыть поток ответа');
+  const response = await fetch(`${API_BASE_URL}/v1/travel/stream`, {
+    method: 'POST',
+    headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  });
+  if (!response.ok || !response.body) {
+    throw new Error(`Не удалось открыть поток ответа (${response.status})`);
+  }
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let streamError: string | undefined;
+
+  const emit = (rawEvent: string) => {
+    const event = parseTravelStreamEvent(rawEvent);
+    if (!event) return;
+    onEvent(event);
+    if (event.type === 'stream.error') streamError = event.message;
+  };
 
   while (true) {
     const { done, value } = await reader.read();
     buffer += decoder.decode(value, { stream: !done });
-
-    const messages = buffer.split('\n\n');
+    const messages = buffer.split(/\r?\n\r?\n/);
     buffer = messages.pop() ?? '';
-    for (const rawEvent of messages) {
-      const event = parseEvent(rawEvent);
-      if (event) onEvent(event);
-    }
-
+    messages.forEach(emit);
     if (done) break;
   }
+
+  if (buffer.trim()) emit(buffer);
+  if (streamError) throw new Error(streamError);
 }

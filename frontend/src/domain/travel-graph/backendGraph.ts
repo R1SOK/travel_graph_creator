@@ -1,0 +1,110 @@
+export type Money = {
+  amount: number;
+  currency: string;
+  basis?: 'search_total' | 'stay_total' | 'per_person' | 'from' | 'unknown';
+};
+
+export type BackendCityNode = {
+  id: string;
+  type: 'city';
+  name: string;
+  country?: string | null;
+  visit?: { arriveOn?: string | null; departOn?: string | null; nights?: number | null };
+  extensions?: {
+    role?: 'origin' | 'destination' | 'intermediate';
+    required?: boolean;
+    notes?: string;
+    purpose?: string | null;
+    [key: string]: unknown;
+  };
+};
+
+export type BackendHotelNode = {
+  id: string;
+  type: 'hotel';
+  parentCityId: string;
+  name: string;
+  stars?: number | null;
+  rating?: { value?: number | null; reviewCount?: number | null; label?: string | null };
+  address?: string | null;
+  photos?: string[];
+  stay: { checkIn: string; checkOut: string; nights: number; adults: number };
+  summary: {
+    bestOffer?: { price?: Money; total?: Money; [key: string]: unknown } | null;
+  };
+  booking?: { kind?: string | null; primaryUrl?: string | null; fallbackUrl?: string | null; note?: string | null };
+};
+
+export type BackendGraphNode = BackendCityNode | BackendHotelNode;
+
+export type BackendStage = {
+  id: string;
+  fromCityNodeId: string;
+  toCityNodeId: string;
+  order: number;
+  departureDate?: string | null;
+  label?: string | null;
+  required?: boolean;
+  extensions?: {
+    transportIntents?: Array<{ mode?: string; enabled?: boolean; directOnly?: boolean | null }>;
+    [key: string]: unknown;
+  };
+};
+
+export type BackendTransportOption = {
+  id: string;
+  rank: number;
+  price: Money;
+  durationMin: number;
+  departureAt: string;
+  arrivalAt: string;
+  carriers?: string[];
+  segments?: Array<{ from: { label: string }; to: { label: string } }>;
+  booking?: { kind?: string | null; primaryUrl?: string | null; fallbackUrl?: string | null; note?: string | null };
+};
+
+export type BackendTransportEdge = {
+  id: string;
+  type: 'transport';
+  stageId: string;
+  fromNodeId: string;
+  toNodeId: string;
+  mode: string;
+  availability: 'available' | 'unavailable' | 'partial' | 'unknown';
+  options: BackendTransportOption[];
+};
+
+export type BackendTravelGraph = {
+  schemaVersion: string;
+  graphId: string;
+  generatedAt?: string;
+  locale?: string;
+  currency?: string;
+  tripContext?: { adults?: number; children?: number; infants?: number; childrenAges?: number[] };
+  nodes: BackendGraphNode[];
+  stages: BackendStage[];
+  edges: BackendTransportEdge[];
+  selections: {
+    transport: Array<{ stageId: string; edgeId: string; optionId: string }>;
+    hotels: Array<{ cityNodeId: string; hotelNodeId: string }>;
+  };
+  extensions?: {
+    tripIntent?: { title?: string; startDate?: string | null; endDate?: string | null; currency?: string };
+    [key: string]: unknown;
+  };
+};
+
+export function isBackendTravelGraph(value: unknown): value is BackendTravelGraph {
+  if (!value || typeof value !== 'object') return false;
+  const graph = value as Partial<BackendTravelGraph>;
+  return (
+    typeof graph.schemaVersion === 'string'
+    && typeof graph.graphId === 'string'
+    && Array.isArray(graph.nodes)
+    && Array.isArray(graph.stages)
+    && Array.isArray(graph.edges)
+    && Boolean(graph.selections)
+    && Array.isArray(graph.selections?.transport)
+    && Array.isArray(graph.selections?.hotels)
+  );
+}

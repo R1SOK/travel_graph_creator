@@ -10,13 +10,31 @@ export type TravelNodeData = {
   duration?: string;
   kind: LocationKind;
   status: GraphStatus;
-  image?: 'samara' | 'bangkok' | 'phuket' | 'hotel';
+  imageUrl?: string;
+  bookingUrl?: string;
+};
+
+export type TravelTransportOptionData = {
+  id: string;
+  label: string;
+  price?: string;
+  duration?: string;
+  departureAt: string;
+  arrivalAt: string;
+  from?: string;
+  to?: string;
+  bookingUrl?: string;
+  fallbackUrl?: string;
 };
 
 export type TransportEdgeData = {
   label: string;
+  detail?: string;
   price?: string;
   duration?: string;
   status: GraphStatus;
   mode?: 'plane' | 'transfer';
+  options?: TravelTransportOptionData[];
+  labelOffset?: number;
+  onSelect?: () => void;
 };

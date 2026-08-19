@@ -10,6 +10,8 @@ from contracts.stream import AssistantDeltaData, GraphUpdatedData, StatusData
 from contracts.travel import TravelStreamRequest
 from domain.travel_planner.errors import TravelPlannerError
 from infrastructure.gigachat.client import GigaChatPlannerClient
+from infrastructure.tutu.client import TutuMcpClient
+from services.travel_planner.enrichment import TutuGraphEnricher
 from services.travel_planner.graph_projection import draft_graph_projector
 from services.travel_planner.schema_validator import travel_schema_validator
 from services.travel_planner.workflow import TravelPlannerWorkflow
@@ -22,8 +24,10 @@ class LangGraphTravelStreamService:
         self,
         *,
         workflow: TravelPlannerWorkflow,
+        enricher: TutuGraphEnricher | None = None,
     ) -> None:
         self._workflow = workflow
+        self._enricher = enricher
 
     async def stream(
         self,
@@ -91,19 +95,56 @@ class LangGraphTravelStreamService:
                     message="Обновляю граф",
                 ),
             )
-            graph = draft_graph_projector.project(
+            base_graph = draft_graph_projector.project(
                 draft=final_draft,
                 source_graph=request.current_graph,
                 stream_id=stream_id,
             )
+            graph = base_graph
+            if self._enricher is not None:
+                yield TravelStreamEvent(
+                    event="status",
+                    data=StatusData(
+                        stream_id=stream_id,
+                        stage="provider_search",
+                        message="Ищу билеты и отели на Tutu",
+                    ),
+                )
+                graph = await self._enricher.enrich(graph)
             graph_issues = travel_schema_validator.validate_graph(graph)
             if graph_issues:
                 logger.error(
                     "Projected graph validation failed: stream_id={}, errors={}",
                     stream_id,
-                    [issue.code for issue in graph_issues[:10]],
+                    [
+                        {
+                            "code": issue.code,
+                            "path": issue.path,
+                            "message": issue.message,
+                        }
+                        for issue in graph_issues[:20]
+                    ],
                 )
-                graph = request.current_graph
+                base_graph_issues = travel_schema_validator.validate_graph(base_graph)
+                if graph is not base_graph and not base_graph_issues:
+                    logger.warning(
+                        "Tutu enrichment rejected; preserving base graph: stream_id={}",
+                        stream_id,
+                    )
+                    base_graph["meta"]["warnings"].append(
+                        {
+                            "code": "tutu_enrichment_invalid",
+                            "message": (
+                                "Предложения Tutu не прошли проверку, "
+                                "но маршрут был сохранён."
+                            ),
+                            "entityId": None,
+                            "severity": "warning",
+                        }
+                    )
+                    graph = base_graph
+                else:
+                    graph = request.current_graph
 
         yield TravelStreamEvent(
             event="graph.updated",
@@ -140,10 +181,20 @@ def _split_text(value: str, *, chunk_size: int = 180) -> Iterator[str]:
 
 
 gigachat_planner_client = GigaChatPlannerClient(settings)
+tutu_mcp_client = TutuMcpClient(
+    url=settings.TUTU_MCP_URL,
+    timeout_seconds=settings.TUTU_MCP_TIMEOUT_SECONDS,
+    verify_ssl=settings.TUTU_MCP_VERIFY_SSL,
+)
+tutu_graph_enricher = TutuGraphEnricher(
+    client=tutu_mcp_client,
+    offers_per_search=settings.TUTU_MCP_OFFERS_PER_SEARCH,
+)
 travel_planner_workflow = TravelPlannerWorkflow(
     client=gigachat_planner_client,
     schema_validator=travel_schema_validator,
 )
 langgraph_travel_stream_service = LangGraphTravelStreamService(
     workflow=travel_planner_workflow,
+    enricher=tutu_graph_enricher if settings.TUTU_MCP_ENABLED else None,
 )

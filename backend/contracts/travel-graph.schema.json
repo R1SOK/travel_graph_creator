@@ -413,8 +413,8 @@
           "type": ["string", "null"],
           "enum": ["deeplink", "checkout_deeplink", "search_redirect", "order_url", "seats_url", "hotel_page", "separate_orders", "unknown", null]
         },
-        "primaryUrl": { "type": ["string", "null"], "format": "uri" },
-        "fallbackUrl": { "type": ["string", "null"], "format": "uri" },
+        "primaryUrl": { "type": ["string", "null"], "pattern": "^https://" },
+        "fallbackUrl": { "type": ["string", "null"], "pattern": "^https://" },
         "note": { "type": ["string", "null"] }
       }
     },

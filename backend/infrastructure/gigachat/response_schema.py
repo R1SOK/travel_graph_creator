@@ -4,12 +4,12 @@ from copy import deepcopy
 from functools import lru_cache
 from typing import Any
 
-from services.travel_planner.schema_validator import load_draft_schema
+from services.travel_planner.schema_validator import load_llm_draft_schema
 
 
 @lru_cache(maxsize=1)
 def build_planner_response_schema() -> dict[str, Any]:
-    draft_schema = deepcopy(load_draft_schema())
+    draft_schema = deepcopy(load_llm_draft_schema())
     draft_schema.pop("$schema", None)
     draft_schema.pop("$id", None)
 

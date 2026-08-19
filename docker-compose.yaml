@@ -1,9 +1,8 @@
 services:
   nginx:
-    container_name: nginx
     image: nginx:1.24.0-alpine
     ports:
-      - "80:80"
+      - "${APP_PORT:-80}:80"
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]
       interval: 10s
@@ -19,20 +18,24 @@ services:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
 
   frontend:
-    container_name: frontend
     build:
       context: frontend
       dockerfile: Dockerfile
-    env_file:
-      - .env
+      args:
+        VITE_API_URL: ${VITE_API_URL:-/api}
 
   backend:
-    container_name: backend
     build:
       context: backend
       dockerfile: Dockerfile
     env_file:
       - .env
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-app_db}
+      POSTGRES_USER: ${POSTGRES_USER:-app_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-app_password}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
     healthcheck:
       test:
         [
@@ -52,7 +55,6 @@ services:
       - ./backend:/app:rw
 
   postgres:
-    container_name: postgres
     image: postgres:16.14
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-app_db}
