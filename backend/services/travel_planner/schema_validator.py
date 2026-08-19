@@ -12,6 +12,7 @@ from domain.travel_planner.models import PlannerTurn, ValidationIssue
 
 CONTRACTS_DIR = Path(__file__).resolve().parents[2] / "contracts"
 DRAFT_SCHEMA_PATH = CONTRACTS_DIR / "travel-graph-draft.schema.json"
+LLM_DRAFT_SCHEMA_PATH = CONTRACTS_DIR / "travel-graph-draft-llm.schema.json"
 GRAPH_SCHEMA_PATH = CONTRACTS_DIR / "travel-graph.schema.json"
 
 
@@ -26,6 +27,13 @@ def _load_json(path: Path) -> dict[str, Any]:
 @lru_cache(maxsize=1)
 def load_draft_schema() -> dict[str, Any]:
     schema = _load_json(DRAFT_SCHEMA_PATH)
+    Draft202012Validator.check_schema(schema)
+    return schema
+
+
+@lru_cache(maxsize=1)
+def load_llm_draft_schema() -> dict[str, Any]:
+    schema = _load_json(LLM_DRAFT_SCHEMA_PATH)
     Draft202012Validator.check_schema(schema)
     return schema
 

@@ -1,105 +1,79 @@
 import type { BackendTravelGraph } from '@/domain/travel-graph/backendGraph';
 
-export type ChatHistoryMessage = {
-  content: string;
-  id: string;
+export type TravelChatMessage = {
+  id?: string;
   role: 'assistant' | 'user';
+  content: string;
 };
 
-export type TravelChatRequest = {
-  chatHistory: ChatHistoryMessage[];
-  clientRequestId: string;
-  currentGraph: BackendTravelGraph;
+export type TravelStreamRequest = {
+  client_request_id?: string;
+  chat_history: TravelChatMessage[];
+  current_graph: BackendTravelGraph | Record<string, unknown>;
 };
 
 export type TravelChatStreamEvent =
-  | { type: 'assistant.delta'; text: string }
-  | { type: 'graph.updated'; graph: unknown }
-  | { type: 'status'; message: string }
-  | { type: 'done' }
-  | { type: 'error'; message: string };
+  | { type: 'stream.started'; stream_id: string; protocol_version: string; client_request_id?: string | null }
+  | { type: 'status'; stream_id: string; stage: string; message: string }
+  | { type: 'assistant.delta'; stream_id: string; delta: string }
+  | { type: 'graph.updated'; stream_id: string; mode: 'replace'; graph: unknown }
+  | { type: 'stream.completed'; stream_id: string; finish_reason: 'stop' }
+  | { type: 'stream.error'; stream_id: string; code: string; message: string; retryable: boolean };
 
-type BackendWireEvent = {
-  data: unknown;
-  event: string;
-};
+const API_BASE_URL = (import.meta.env.VITE_API_URL || '/api').replace(/\/+$/, '');
 
-function getApiBaseUrl() {
-  return (import.meta.env.VITE_API_URL ?? '/api').replace(/\/$/, '');
-}
+export function parseTravelStreamEvent(rawEvent: string): TravelChatStreamEvent | undefined {
+  const eventName = rawEvent.match(/^event:\s*(.+)$/m)?.[1]?.trim();
+  const rawData = rawEvent.match(/^data:\s*(.+)$/m)?.[1];
+  if (!eventName || !rawData) return undefined;
 
-async function openTravelChatStream(request: TravelChatRequest): Promise<Response> {
-  return fetch(`${getApiBaseUrl()}/v1/travel/stream`, {
-    method: 'POST',
-    headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      client_request_id: request.clientRequestId,
-      chat_history: request.chatHistory,
-      current_graph: request.currentGraph,
-    }),
-  });
-}
+  const supportedEvents = new Set([
+    'stream.started',
+    'status',
+    'assistant.delta',
+    'graph.updated',
+    'stream.completed',
+    'stream.error',
+  ]);
+  if (!supportedEvents.has(eventName)) return undefined;
 
-function parseWireEvent(rawEvent: string): BackendWireEvent | undefined {
-  const event = rawEvent.match(/^event:\s*(.+)$/m)?.[1];
-  const dataLines = rawEvent.match(/^data:\s*(.+)$/gm)?.map(line => line.replace(/^data:\s*/, ''));
-  if (!event || !dataLines?.length) return undefined;
-
-  try {
-    return { event, data: JSON.parse(dataLines.join('\n')) };
-  } catch {
-    return undefined;
-  }
-}
-
-function toTravelEvent(event: BackendWireEvent): TravelChatStreamEvent | undefined {
-  if (event.event === 'assistant.delta' && event.data && typeof event.data === 'object') {
-    const delta = (event.data as Record<string, unknown>).delta;
-    return typeof delta === 'string' ? { type: 'assistant.delta', text: delta } : undefined;
-  }
-
-  if (event.event === 'graph.updated' && event.data && typeof event.data === 'object') {
-    return { type: 'graph.updated', graph: (event.data as Record<string, unknown>).graph };
-  }
-
-  if (event.event === 'status' && event.data && typeof event.data === 'object') {
-    const message = (event.data as Record<string, unknown>).message;
-    return typeof message === 'string' ? { type: 'status', message } : undefined;
-  }
-
-  if (event.event === 'stream.completed') return { type: 'done' };
-
-  if (event.event === 'stream.error' && event.data && typeof event.data === 'object') {
-    const message = (event.data as Record<string, unknown>).message;
-    return { type: 'error', message: typeof message === 'string' ? message : 'Не удалось обработать запрос' };
-  }
-
-  return undefined;
+  return { type: eventName, ...JSON.parse(rawData) } as TravelChatStreamEvent;
 }
 
 export async function streamTravelChat(
-  request: TravelChatRequest,
+  request: TravelStreamRequest,
   onEvent: (event: TravelChatStreamEvent) => void,
 ): Promise<void> {
-  const response = await openTravelChatStream(request);
-  if (!response.ok || !response.body) throw new Error('Не удалось открыть поток ответа');
+  const response = await fetch(`${API_BASE_URL}/v1/travel/stream`, {
+    method: 'POST',
+    headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  });
+  if (!response.ok || !response.body) {
+    throw new Error(`Не удалось открыть поток ответа (${response.status})`);
+  }
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let streamError: string | undefined;
+
+  const emit = (rawEvent: string) => {
+    const event = parseTravelStreamEvent(rawEvent);
+    if (!event) return;
+    onEvent(event);
+    if (event.type === 'stream.error') streamError = event.message;
+  };
 
   while (true) {
     const { done, value } = await reader.read();
-    buffer += decoder.decode(value, { stream: !done }).replace(/\r\n/g, '\n');
-
-    const messages = buffer.split('\n\n');
+    buffer += decoder.decode(value, { stream: !done });
+    const messages = buffer.split(/\r?\n\r?\n/);
     buffer = messages.pop() ?? '';
-    for (const rawEvent of messages) {
-      const wireEvent = parseWireEvent(rawEvent);
-      const event = wireEvent && toTravelEvent(wireEvent);
-      if (event) onEvent(event);
-    }
-
+    messages.forEach(emit);
     if (done) break;
   }
+
+  if (buffer.trim()) emit(buffer);
+  if (streamError) throw new Error(streamError);
 }

@@ -27,13 +27,5 @@ export default defineConfig({
   server: {
     // Exposes your dev server and makes it accessible for the devices in the same network.
     host: true,
-    proxy: {
-      '/api': {
-        changeOrigin: true,
-        // В docker-compose API наружу публикует nginx на :80, а не сам backend.
-        // Nginx уже корректно снимает /api перед передачей в FastAPI.
-        target: process.env.VITE_PROXY_TARGET ?? 'http://127.0.0.1:80',
-      },
-    },
   },
 });

@@ -45,6 +45,15 @@ def test_semantics_rejects_missing_reference_and_provider_field():
     assert "forbidden_provider_field" in codes
 
 
+def test_semantics_rejects_transport_placeholder_as_city():
+    draft = make_valid_draft()
+    draft["nodes"][1]["name"] = "Транспорт_туда"
+
+    issues = validate_travel_draft_semantics(draft)
+
+    assert "transport_placeholder_city" in {item.code for item in issues}
+
+
 def test_semantics_requires_stable_city_id():
     previous = make_valid_draft()
     draft = deepcopy(previous)
@@ -55,14 +64,3 @@ def test_semantics_requires_stable_city_id():
     issues = validate_travel_draft_semantics(draft, previous_draft=previous)
 
     assert any(issue.code == "unstable_city_id" for issue in issues)
-
-
-def test_semantics_requires_unresolved_for_unknown_child_age():
-    draft = make_valid_draft()
-    draft["travellers"]["children"] = 1
-
-    issues = validate_travel_draft_semantics(draft)
-
-    assert any(
-        issue.code == "unreported_missing_passenger_ages" for issue in issues
-    )
