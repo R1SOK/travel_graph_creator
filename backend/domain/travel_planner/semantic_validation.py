@@ -16,6 +16,17 @@ FORBIDDEN_DRAFT_KEYS = {
     "providerRefs",
 }
 
+TRANSPORT_PLACEHOLDER_CITY_NAMES = {
+    "автобус",
+    "обратно",
+    "переезд",
+    "перелет",
+    "перелёт",
+    "поезд",
+    "транспорт",
+    "туда",
+}
+
 
 def _issue(code: str, path: str, message: str) -> ValidationIssue:
     return ValidationIssue(code=code, path=path, message=message)
@@ -111,6 +122,26 @@ def validate_travel_draft_semantics(
         for item in draft.get("routeChoiceGroups", [])
         if isinstance(item, dict)
     ]
+
+    for index, node in enumerate(nodes):
+        normalized_name = str(node.get("name") or "").strip().casefold()
+        normalized_tokens = set(
+            normalized_name.replace("_", " ").replace("-", " ").split()
+        )
+        if normalized_name in TRANSPORT_PLACEHOLDER_CITY_NAMES or (
+            normalized_tokens
+            and normalized_tokens <= TRANSPORT_PLACEHOLDER_CITY_NAMES
+        ):
+            issues.append(
+                _issue(
+                    "transport_placeholder_city",
+                    f"$.draft.nodes[{index}].name",
+                    (
+                        "Transport must be represented by transportIntents on a "
+                        "stage between real geographic cities, not by a city node"
+                    ),
+                )
+            )
 
     namespaces: list[tuple[str, list[str]]] = [
         ("node", [str(item.get("id")) for item in nodes]),

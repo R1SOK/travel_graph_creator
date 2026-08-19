@@ -23,12 +23,14 @@ export function TransportEdge({ data, ...props }: TransportEdgeProps) {
       <EdgeLabelRenderer>
         <EdgeCard
           $selected={selected}
-          style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
+          className="nodrag nopan"
+          onClick={data.onSelect}
+          style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY + (data.labelOffset ?? 0)}px)` }}
         >
           {data.mode === 'transfer' ? <Route size={13} /> : <Plane size={13} />}
           <span>{data.label}</span>
           {data.price && <b>{data.price}</b>}
-          {data.duration && <small>{data.duration}</small>}
+          {(data.duration || data.detail) && <small>{data.duration || data.detail}</small>}
         </EdgeCard>
       </EdgeLabelRenderer>
     </>
@@ -49,6 +51,7 @@ const EdgeCard = styled.div<{ $selected: boolean }>`
   font-size: 10px;
   font-weight: 700;
   pointer-events: all;
+  cursor: pointer;
 
   b {
     color: #263348;

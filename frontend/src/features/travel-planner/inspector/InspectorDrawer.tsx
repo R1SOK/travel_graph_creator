@@ -1,57 +1,90 @@
-import { Check, ChevronRight, Heart, MapPin, Plane, Star, X } from 'lucide-react';
+import { BedDouble, Building2, Check, ExternalLink, MapPin, Plane, Sparkles, X } from 'lucide-react';
 import styled from 'styled-components';
 
-import type { TravelNodeData } from '@/domain/travel-graph/types';
+import type { TransportEdgeData, TravelNodeData } from '@/domain/travel-graph/types';
 
 type InspectorDrawerProps = {
   node?: TravelNodeData;
-  selectedRoute: 'bangkok-phuket' | 'phuket-only';
+  transport?: TransportEdgeData;
   onClose: () => void;
-  onSelectRoute: (route: 'bangkok-phuket' | 'phuket-only') => void;
 };
 
-export function InspectorDrawer({ node, selectedRoute, onClose, onSelectRoute }: InspectorDrawerProps) {
-  const isBangkok = node?.title.includes('Бангкок');
-  const isPhuket = node?.title.includes('Пхукет');
-  const title = node ? node.title : 'Выбранный маршрут';
+const kindLabels: Record<TravelNodeData['kind'], string> = {
+  origin: 'Начало маршрута',
+  city: 'Город',
+  airport: 'Аэропорт',
+  hotel: 'Проживание',
+  activity: 'Активность',
+  return: 'Возвращение',
+};
+
+const statusLabels: Record<TravelNodeData['status'], string> = {
+  selected: 'Выбрано',
+  candidate: 'В маршруте',
+  alternative: 'Альтернатива',
+  unavailable: 'Недоступно',
+};
+
+const icons = {
+  origin: MapPin,
+  city: Building2,
+  airport: Plane,
+  hotel: BedDouble,
+  activity: Sparkles,
+  return: Plane,
+};
+
+export function InspectorDrawer({ node, transport, onClose }: InspectorDrawerProps) {
+  const Icon = node ? icons[node.kind] : MapPin;
+  const open = Boolean(node || transport);
 
   return (
-    <Drawer $open={Boolean(node)}>
-      <DrawerHeader>
-        <div><Eyebrow>{isPhuket ? 'Город и проживание' : 'Вариант путешествия'}</Eyebrow><h2>{title}</h2></div>
-        <IconButton aria-label="Закрыть" onClick={onClose}><X size={17} /></IconButton>
-      </DrawerHeader>
-      <RouteSummary>
-        <RouteTop><span>{selectedRoute === 'bangkok-phuket' ? 'Бангкок → Пхукет' : 'Только Пхукет'}</span><Status><Check size={12} /> Рассматриваем</Status></RouteTop>
-        <p>{selectedRoute === 'bangkok-phuket' ? '7–9 дней · 1 человек · 1 пересадка' : '5–7 дней · 1 человек · больше моря'}</p>
-        <RoutePrice>от {selectedRoute === 'bangkok-phuket' ? '73 830' : '47 170'} ₽ <small>на человека</small></RoutePrice>
-      </RouteSummary>
-
-      {(isBangkok || isPhuket) && <Section>
-        <SectionTitle>Почему этот вариант</SectionTitle>
-        <InfoLine><MapPin size={15} /> {isPhuket ? 'Пляжный отдых, отели и острова рядом' : 'Удобная точка входа и городской отдых'}</InfoLine>
-        <InfoLine><Plane size={15} /> Реальные варианты перелёта доступны через Tutu</InfoLine>
-      </Section>}
-
-      <Section>
-        <SectionTitle>{node?.kind === 'hotel' ? 'Лучшие отели' : 'Ближайшие решения'}</SectionTitle>
-        <Option onClick={() => onSelectRoute('bangkok-phuket')} $active={selectedRoute === 'bangkok-phuket'}>
-          <OptionImage $variant="bangkok" />
-          <div><b>Бангкок + Пхукет</b><span>город и море · от 73 830 ₽</span></div><ChevronRight size={15} />
-        </Option>
-        <Option onClick={() => onSelectRoute('phuket-only')} $active={selectedRoute === 'phuket-only'}>
-          <OptionImage $variant="phuket" />
-          <div><b>Только Пхукет</b><span>больше моря · от 47 170 ₽</span></div><ChevronRight size={15} />
-        </Option>
-        {node?.kind === 'hotel' && <Option $active={false}>
-          <OptionImage $variant="hotel" />
-          <div><b>Nai Harn Resort <Star size={11} fill="#ffb020" /></b><span>8,7 · от 2 950 ₽ / ночь</span></div><ChevronRight size={15} />
-        </Option>}
-      </Section>
-      <PrimaryButton onClick={() => onSelectRoute(isBangkok ? 'bangkok-phuket' : 'phuket-only')}>{isPhuket ? 'Выбрать этот путь' : 'Продолжить маршрут'}<ChevronRight size={16} /></PrimaryButton>
-      <SecondaryButton><Heart size={15} /> Сохранить в избранное</SecondaryButton>
+    <Drawer $open={open}>
+      {node && <>
+        <DrawerHeader>
+          <div><Eyebrow>{kindLabels[node.kind]}</Eyebrow><h2>{node.title}</h2></div>
+          <IconButton aria-label="Закрыть" onClick={onClose}><X size={17} /></IconButton>
+        </DrawerHeader>
+        <Summary>
+          <IconBadge><Icon size={18} /></IconBadge>
+          <div>
+            {node.subtitle && <Subtitle>{node.subtitle}</Subtitle>}
+            <Status><Check size={12} /> {statusLabels[node.status]}</Status>
+          </div>
+        </Summary>
+        <Details>
+          <h3>Детали</h3>
+          {node.detail && <DetailRow><span>Описание</span><strong>{node.detail}</strong></DetailRow>}
+          {node.duration && <DetailRow><span>Время</span><strong>{node.duration}</strong></DetailRow>}
+          {node.price && <DetailRow><span>Стоимость</span><strong>{node.price}</strong></DetailRow>}
+          {!node.detail && !node.duration && !node.price && <EmptyDetails>Дополнительные данные для этой точки пока не загружены.</EmptyDetails>}
+        </Details>
+        {node.bookingUrl && <TutuLink href={node.bookingUrl} rel="noreferrer" target="_blank">Открыть на Tutu <ExternalLink size={14} /></TutuLink>}
+      </>}
+      {transport && <>
+        <DrawerHeader>
+          <div><Eyebrow>Билеты Tutu</Eyebrow><h2>{transport.label}</h2></div>
+          <IconButton aria-label="Закрыть" onClick={onClose}><X size={17} /></IconButton>
+        </DrawerHeader>
+        <TransportLead>Конкретные предложения на выбранную дату. Цена и наличие могут измениться на странице оформления.</TransportLead>
+        <OfferList>
+          {transport.options?.map(option => <OfferCard key={option.id}>
+            <OfferTop><strong>{option.label}</strong><b>{option.price}</b></OfferTop>
+            <OfferTime>{formatDateTime(option.departureAt)} → {formatDateTime(option.arrivalAt)} · {option.duration}</OfferTime>
+            {(option.from || option.to) && <OfferRoute>{option.from} → {option.to}</OfferRoute>}
+            {(option.bookingUrl || option.fallbackUrl) && <OfferLink href={option.bookingUrl || option.fallbackUrl} rel="noreferrer" target="_blank">Выбрать на Tutu <ExternalLink size={13} /></OfferLink>}
+          </OfferCard>)}
+          {!transport.options?.length && <EmptyDetails>На выбранную дату Tutu не вернул доступных предложений этого типа.</EmptyDetails>}
+        </OfferList>
+      </>}
     </Drawer>
   );
+}
+
+function formatDateTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(date);
 }
 
 const Drawer = styled.aside<{ $open: boolean }>`
@@ -90,46 +123,59 @@ const Eyebrow = styled.p`
 const IconButton = styled.button`
   display: grid; width: 28px; height: 28px; place-items: center; border: 0; border-radius: 8px; color: #718097; background: #f5f7fa; cursor: pointer;
 `;
-const RouteSummary = styled.section`
+const Summary = styled.section`
+  display: flex;
+  align-items: center;
+  gap: 12px;
   margin-top: 18px;
-  padding: 13px;
+  padding: 14px;
   border: 1px solid #cfe4ff;
   border-radius: 13px;
   background: #f8fbff;
-  p { margin: 7px 0; color: #78869a; font-size: 11px; }
 `;
-const RouteTop = styled.div`
-  display: flex; align-items: center; justify-content: space-between; gap: 6px; color: #24334b; font-size: 12px; font-weight: 760;
+const IconBadge = styled.span`
+  display: grid; width: 38px; height: 38px; place-items: center; border-radius: 11px; color: #146ff5; background: #e8f2ff;
+`;
+const Subtitle = styled.p`
+  margin: 0 0 6px; color: #526076; font-size: 12px; font-weight: 650;
 `;
 const Status = styled.span`
-  display: inline-flex; align-items: center; gap: 3px; padding: 4px 5px; border-radius: 6px; color: #078456; background: #e7f8ef; font-size: 9px; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 3px; padding: 4px 6px; border-radius: 6px; color: #078456; background: #e7f8ef; font-size: 9px;
 `;
-const RoutePrice = styled.strong`
-  color: #146ff5; font-size: 16px; small { color: #9ba4b2; font-size: 10px; font-weight: 500; }
+const Details = styled.section`
+  margin-top: 22px;
+  h3 { margin: 0 0 10px; color: #334055; font-size: 12px; }
 `;
-const Section = styled.section`
-  margin-top: 20px;
+const DetailRow = styled.div`
+  display: grid; gap: 4px; padding: 11px 0; border-bottom: 1px solid #edf0f4;
+  span { color: #99a3b1; font-size: 10px; }
+  strong { color: #4e5b6f; font-size: 12px; line-height: 1.4; }
 `;
-const SectionTitle = styled.h3`
-  margin: 0 0 9px; color: #334055; font-size: 12px;
+const EmptyDetails = styled.p`
+  margin: 0; color: #8c97a8; font-size: 11px; line-height: 1.5;
 `;
-const InfoLine = styled.p`
-  display: flex; align-items: center; gap: 8px; margin: 7px 0; color: #6f7b8d; font-size: 11px; line-height: 1.35; svg { color: #146ff5; flex: 0 0 auto; }
+const TutuLink = styled.a`
+  display: flex; align-items: center; justify-content: center; gap: 7px; margin-top: 18px; padding: 11px; border-radius: 10px; color: #fff; background: #ff6b32; font-size: 12px; font-weight: 750; text-decoration: none;
 `;
-const Option = styled.button<{ $active: boolean }>`
-  display: flex; width: 100%; align-items: center; gap: 9px; margin-top: 7px; padding: 7px; border: 1px solid ${props => (props.$active ? '#a7d1ff' : '#e5e9ef')}; border-radius: 11px; color: #253248; background: ${props => (props.$active ? '#f5faff' : '#fff')}; text-align: left; cursor: pointer;
-  div { display: grid; gap: 3px; flex: 1; min-width: 0; }
-  b { display: flex; align-items: center; gap: 3px; font-size: 11px; }
-  span { overflow: hidden; color: #8b96a7; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
-  > svg { color: #9aa5b5; }
+const TransportLead = styled.p`
+  margin: 14px 0 0; color: #7b8798; font-size: 11px; line-height: 1.45;
 `;
-const OptionImage = styled.span<{ $variant: 'bangkok' | 'phuket' | 'hotel' }>`
-  flex: 0 0 auto; width: 34px; height: 34px; border-radius: 8px;
-  background: ${props => ({ bangkok: 'linear-gradient(150deg, #e8c495, #315173)', phuket: 'linear-gradient(150deg, #98d9d8, #f1d49e 50%, #2485a4)', hotel: 'linear-gradient(150deg, #d8b58b, #7e9fb0)' })[props.$variant]};
+const OfferList = styled.div`
+  display: grid; gap: 10px; margin-top: 15px; overflow-y: auto;
 `;
-const PrimaryButton = styled.button`
-  display: flex; align-items: center; justify-content: center; gap: 7px; margin-top: auto; padding: 12px; border: 0; border-radius: 11px; color: #fff; background: linear-gradient(90deg, #ff6633, #ff8e2c); box-shadow: 0 8px 18px rgba(246, 99, 43, 0.24); font: 750 12px inherit; cursor: pointer;
+const OfferCard = styled.article`
+  padding: 12px; border: 1px solid #e0e7ef; border-radius: 12px; background: #fff;
 `;
-const SecondaryButton = styled.button`
-  display: flex; align-items: center; justify-content: center; gap: 7px; margin-top: 8px; padding: 10px; border: 1px solid #e4e8ef; border-radius: 10px; color: #6f7b8d; background: #fff; font: 650 11px inherit; cursor: pointer;
+const OfferTop = styled.div`
+  display: flex; justify-content: space-between; gap: 8px; color: #334055; font-size: 11px;
+  b { color: #146ff5; white-space: nowrap; }
+`;
+const OfferTime = styled.p`
+  margin: 7px 0 0; color: #5c697d; font-size: 11px; font-weight: 650;
+`;
+const OfferRoute = styled.p`
+  margin: 5px 0 0; color: #929cab; font-size: 9px; line-height: 1.35;
+`;
+const OfferLink = styled.a`
+  display: inline-flex; align-items: center; gap: 5px; margin-top: 9px; color: #ff6b32; font-size: 10px; font-weight: 750; text-decoration: none;
 `;

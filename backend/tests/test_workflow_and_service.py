@@ -35,6 +35,13 @@ class AlwaysInvalidFakeClient(RepairingFakeClient):
         return make_turn(draft)
 
 
+class InvalidEnricher:
+    async def enrich(self, graph):
+        enriched = deepcopy(graph)
+        enriched["unexpectedProviderField"] = True
+        return enriched
+
+
 def make_turn(draft):
     return PlannerTurn.model_validate(
         {
@@ -117,3 +124,29 @@ async def test_real_service_emits_existing_sse_service_contract():
     assert names[-1] == "graph.updated"
     graph_event = events[-1].data
     assert graph_event.graph["schemaVersion"] == "1.0.0"
+
+
+@pytest.mark.asyncio
+async def test_service_preserves_base_graph_when_enrichment_is_invalid():
+    workflow = TravelPlannerWorkflow(
+        client=RepairingFakeClient(),
+        schema_validator=TravelSchemaValidator(),
+    )
+    service = LangGraphTravelStreamService(
+        workflow=workflow,
+        enricher=InvalidEnricher(),
+    )
+
+    events = [
+        event
+        async for event in service.stream(
+            make_request(),
+            UUID("12345678-1234-5678-1234-567812345678"),
+        )
+    ]
+
+    graph = events[-1].data.graph
+    assert graph["schemaVersion"] == "1.0.0"
+    assert graph["nodes"]
+    assert "unexpectedProviderField" not in graph
+    assert graph["meta"]["warnings"][-1]["code"] == "tutu_enrichment_invalid"

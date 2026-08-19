@@ -17,7 +17,7 @@ const iconByKind = {
 
 export function TravelLocationNode({ data, selected }: TravelGraphNodeProps) {
   const Icon = iconByKind[data.kind];
-  const hasImage = Boolean(data.image);
+  const hasImage = Boolean(data.imageUrl);
 
   return (
     <NodeCard $status={data.status} $selected={selected} $hasImage={hasImage}>
@@ -29,7 +29,7 @@ export function TravelLocationNode({ data, selected }: TravelGraphNodeProps) {
         {data.kind === 'city' && <NodePill>город</NodePill>}
       </NodeTopline>
       <NodeContent>
-        {hasImage && <ImagePlaceholder $image={data.image!} aria-hidden="true" />}
+        {hasImage && <NodePhoto alt="" src={data.imageUrl} />}
         <div>
           <NodeTitle>{data.title}</NodeTitle>
           {data.subtitle && <NodeSubtitle>{data.subtitle}</NodeSubtitle>}
@@ -129,20 +129,12 @@ const NodeContent = styled.div`
   gap: 9px;
 `;
 
-const ImagePlaceholder = styled.span<{ $image: NonNullable<TravelNodeData['image']> }>`
+const NodePhoto = styled.img`
   flex: 0 0 auto;
   width: 42px;
   height: 47px;
+  object-fit: cover;
   border-radius: 10px;
-  background: ${props => {
-    const images = {
-      samara: 'linear-gradient(150deg, #86b8e8 0%, #e8c39d 45%, #375b86 100%)',
-      bangkok: 'linear-gradient(150deg, #e8c495 0%, #9e6a38 45%, #315173 100%)',
-      phuket: 'linear-gradient(150deg, #98d9d8 0%, #f1d49e 50%, #2485a4 100%)',
-      hotel: 'linear-gradient(150deg, #d8b58b 0%, #f2e7d6 45%, #7e9fb0 100%)',
-    };
-    return images[props.$image];
-  }};
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.42);
 `;
 

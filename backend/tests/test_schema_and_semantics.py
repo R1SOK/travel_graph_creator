@@ -45,6 +45,15 @@ def test_semantics_rejects_missing_reference_and_provider_field():
     assert "forbidden_provider_field" in codes
 
 
+def test_semantics_rejects_transport_placeholder_as_city():
+    draft = make_valid_draft()
+    draft["nodes"][1]["name"] = "Транспорт_туда"
+
+    issues = validate_travel_draft_semantics(draft)
+
+    assert "transport_placeholder_city" in {item.code for item in issues}
+
+
 def test_semantics_requires_stable_city_id():
     previous = make_valid_draft()
     draft = deepcopy(previous)

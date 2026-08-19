@@ -65,6 +65,13 @@ class Settings(BaseSettings):
     TRAVEL_MAX_MESSAGE_CHARS: int = 10_000
     TRAVEL_MAX_HISTORY_CHARS: int = 40_000
 
+    # ==== Tutu MCP provider enrichment ====
+    TUTU_MCP_ENABLED: bool = True
+    TUTU_MCP_URL: str = "https://mcp.tutu.ru/mcp"
+    TUTU_MCP_TIMEOUT_SECONDS: float = 45.0
+    TUTU_MCP_VERIFY_SSL: bool = True
+    TUTU_MCP_OFFERS_PER_SEARCH: int = 3
+
     @property
     def database_url(self) -> str:
         return (
