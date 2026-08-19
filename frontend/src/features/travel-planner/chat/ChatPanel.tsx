@@ -5,30 +5,22 @@ import styled from 'styled-components';
 import { Chip } from '@/shared/ui/Chip';
 import { IconButton } from '@/shared/ui/IconButton';
 import { TextInput } from '@/shared/ui/TextInput';
-import type { TravelGraphPatch } from '@/domain/travel-graph/types';
+import type { BackendTravelGraph } from '@/domain/travel-graph/backendGraph';
 
-import { streamTravelChat } from './api/travelChatStream';
+import { streamTravelChat, type ChatHistoryMessage } from './api/travelChatStream';
 
 type ChatPanelProps = {
-  onGraphPatch: (patch: TravelGraphPatch) => void;
+  currentGraph: BackendTravelGraph;
+  onGraphUpdated: (graph: unknown) => void;
 };
 
-type ChatMessage = {
-  id: string;
-  content: string;
-  role: 'assistant' | 'user';
-};
+type ChatMessage = ChatHistoryMessage;
 
-const initialMessages: ChatMessage[] = [
-  { id: 'greeting', role: 'assistant', content: 'Привет! Куда и когда вы хотите отправиться?' },
-  { id: 'intent', role: 'user', content: 'Хочу из Самары в Таиланд, начало сентября, без разницы какой город и сколько городов.' },
-  { id: 'first-plan', role: 'assistant', content: 'Отлично! Я построил граф вариантов путешествия. Можно сравнить точки входа и постепенно собрать маршрут.' },
-];
-
-export function ChatPanel({ onGraphPatch }: ChatPanelProps) {
+export function ChatPanel({ currentGraph, onGraphUpdated }: ChatPanelProps) {
   const [value, setValue] = useState('');
-  const [messages, setMessages] = useState(initialMessages);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [streamStatus, setStreamStatus] = useState<string>();
 
   const send = async (suggestedMessage?: string) => {
     const message = (suggestedMessage ?? value).trim();
@@ -39,18 +31,26 @@ export function ChatPanel({ onGraphPatch }: ChatPanelProps) {
     setMessages(current => [...current, userMessage, { id: assistantMessageId, content: '', role: 'assistant' }]);
     setValue('');
     setIsStreaming(true);
+    setStreamStatus('Отправляю запрос…');
 
     try {
-      await streamTravelChat(message, event => {
+      await streamTravelChat({
+        chatHistory: [...messages, userMessage],
+        clientRequestId: crypto.randomUUID(),
+        currentGraph,
+      }, event => {
         if (event.type === 'assistant.delta') {
           setMessages(current => current.map(item => item.id === assistantMessageId ? { ...item, content: item.content + event.text } : item));
         }
-        if (event.type === 'graph.patch') onGraphPatch(event.patch);
+        if (event.type === 'graph.updated') onGraphUpdated(event.graph);
+        if (event.type === 'status') setStreamStatus(event.message);
+        if (event.type === 'error') throw new Error(event.message);
       });
     } catch {
       setMessages(current => current.map(item => item.id === assistantMessageId ? { ...item, content: 'Не удалось получить ответ. Попробуйте ещё раз.' } : item));
     } finally {
       setIsStreaming(false);
+      setStreamStatus(undefined);
     }
   };
 
@@ -62,7 +62,7 @@ export function ChatPanel({ onGraphPatch }: ChatPanelProps) {
         <Beta>beta</Beta>
       </Brand>
       <Messages>
-        {messages.map(message => <Message $assistant={message.role === 'assistant'} $user={message.role === 'user'} key={message.id}>{message.content || <Typing>AI обновляет граф<span>.</span><span>.</span><span>.</span></Typing>}</Message>)}
+        {messages.map(message => <Message $assistant={message.role === 'assistant'} $user={message.role === 'user'} key={message.id}>{message.content || <Typing>{streamStatus ?? 'AI обновляет граф'}<span>.</span><span>.</span><span>.</span></Typing>}</Message>)}
       </Messages>
       <Suggestions>
         <Suggestion disabled={isStreaming} onClick={() => void send('Добавить Бангкок')}>Добавить Бангкок</Suggestion>

@@ -1,8 +1,9 @@
 import { Filter, MoreHorizontal, SlidersHorizontal } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import styled from 'styled-components';
 
 import type { TravelNodeData } from '@/domain/travel-graph/types';
+import { createBackendTravelGraph, extractTravelGraphPatch } from '@/domain/travel-graph/backendGraph';
 import { ChatPanel } from '@/features/travel-planner/chat/ChatPanel';
 import { TravelGraphCanvas } from '@/features/travel-planner/graph/TravelGraphCanvas';
 import { InspectorDrawer } from '@/features/travel-planner/inspector/InspectorDrawer';
@@ -30,6 +31,15 @@ export function HomePage() {
   const selectedHotelName = selections.rateId ? hotels.find(hotel => hotel.id === selections.hotelId)?.name : undefined;
   const selectedTransportOffer = transportOffers.find(offer => offer.id === selections.transportOfferId);
   const transportConfirmed = Boolean(selections.fareId && selectedTransportOffer);
+  const currentGraph = useMemo(
+    () => createBackendTravelGraph({ hotelBudgetMax, nodePositions, selections }),
+    [hotelBudgetMax, nodePositions, selections],
+  );
+
+  const handleBackendGraphUpdated = (graph: unknown) => {
+    const patch = extractTravelGraphPatch(graph);
+    if (patch) applyGraphPatch(patch);
+  };
 
   const handleNodeSelect = (nodeId: string, data: TravelNodeData) => {
     setSelectedNode(data);
@@ -43,7 +53,7 @@ export function HomePage() {
 
   return (
     <AppShell>
-      <ChatPanel onGraphPatch={applyGraphPatch} />
+      <ChatPanel currentGraph={currentGraph} onGraphUpdated={handleBackendGraphUpdated} />
       <Workspace>
         <Topbar>
           <TitleBlock><h1>Граф путешествия</h1><span>Самара → Таиланд · 1–10 сентября (±2 дня) · 1 чел.</span></TitleBlock>
