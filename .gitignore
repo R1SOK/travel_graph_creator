@@ -55,7 +55,7 @@ frontend/.vite/
 frontend/.turbo/
 frontend/.parcel-cache/
 frontend/.eslintcache
-
+frontend/.playwright-mcp
 # Если будут storybook/build
 frontend/storybook-static/
 frontend/build/
