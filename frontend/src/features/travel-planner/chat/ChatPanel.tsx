@@ -1,0 +1,174 @@
+import { ArrowUp, Bot, Paperclip, Sparkles } from 'lucide-react';
+import { useState } from 'react';
+import styled from 'styled-components';
+
+import { Chip } from '@/shared/ui/Chip';
+import { IconButton } from '@/shared/ui/IconButton';
+import { TextInput } from '@/shared/ui/TextInput';
+
+import { streamTravelChat } from './api/travelChatStream';
+
+type ChatPanelProps = {
+  onSelectRoute: (route: 'bangkok-phuket' | 'phuket-only') => void;
+};
+
+type ChatMessage = {
+  id: string;
+  content: string;
+  role: 'assistant' | 'user';
+};
+
+const initialMessages: ChatMessage[] = [
+  { id: 'greeting', role: 'assistant', content: 'Привет! Куда и когда вы хотите отправиться?' },
+  { id: 'intent', role: 'user', content: 'Хочу из Самары в Таиланд, начало сентября, без разницы какой город и сколько городов.' },
+  { id: 'first-plan', role: 'assistant', content: 'Отлично! Я построил граф вариантов путешествия. Можно сравнить точки входа и постепенно собрать маршрут.' },
+];
+
+export function ChatPanel({ onSelectRoute }: ChatPanelProps) {
+  const [value, setValue] = useState('');
+  const [messages, setMessages] = useState(initialMessages);
+  const [isStreaming, setIsStreaming] = useState(false);
+
+  const send = async (suggestedMessage?: string) => {
+    const message = (suggestedMessage ?? value).trim();
+    if (!message || isStreaming) return;
+
+    const userMessage: ChatMessage = { id: `user-${Date.now()}`, content: message, role: 'user' };
+    const assistantMessageId = `assistant-${Date.now()}`;
+    setMessages(current => [...current, userMessage, { id: assistantMessageId, content: '', role: 'assistant' }]);
+    setValue('');
+    setIsStreaming(true);
+
+    try {
+      await streamTravelChat(message, event => {
+        if (event.type === 'assistant.delta') {
+          setMessages(current => current.map(item => item.id === assistantMessageId ? { ...item, content: item.content + event.text } : item));
+        }
+        if (event.type === 'graph.patch' && event.patch.selectedRoute) onSelectRoute(event.patch.selectedRoute);
+      });
+    } catch {
+      setMessages(current => current.map(item => item.id === assistantMessageId ? { ...item, content: 'Не удалось получить ответ. Попробуйте ещё раз.' } : item));
+    } finally {
+      setIsStreaming(false);
+    }
+  };
+
+  return (
+    <Panel>
+      <Brand>
+        <BrandMark><Sparkles size={17} fill="currentColor" /></BrandMark>
+        <span>Путешественник AI</span>
+        <Beta>beta</Beta>
+      </Brand>
+      <Messages>
+        {messages.map(message => <Message $assistant={message.role === 'assistant'} $user={message.role === 'user'} key={message.id}>{message.content || <Typing>AI обновляет граф<span>.</span><span>.</span><span>.</span></Typing>}</Message>)}
+      </Messages>
+      <Suggestions>
+        <Suggestion disabled={isStreaming} onClick={() => void send('Добавить Бангкок')}>Добавить Бангкок</Suggestion>
+        <Suggestion disabled={isStreaming} onClick={() => void send('Хочу больше моря')}>Больше моря</Suggestion>
+        <Suggestion>Подешевле</Suggestion>
+        <Suggestion>Без пересадок</Suggestion>
+      </Suggestions>
+      <Composer>
+        <AttachButton aria-label="Прикрепить файл" size="s" variant="ghost"><Paperclip size={16} /></AttachButton>
+        <TextInput disabled={isStreaming} value={value} onChange={event => setValue(event.target.value)} onKeyDown={event => event.key === 'Enter' && void send()} placeholder="Напишите сообщение…" />
+        <SendButton aria-label="Отправить сообщение" disabled={isStreaming} size="s" variant="accent" onClick={() => void send()}><ArrowUp size={17} /></SendButton>
+      </Composer>
+      <Disclaimer><Bot size={12} /> AI может ошибаться. Проверяйте важную информацию.</Disclaimer>
+    </Panel>
+  );
+}
+
+const Panel = styled.aside`
+  display: flex;
+  flex-direction: column;
+  min-width: 270px;
+  height: 100%;
+  padding: 18px 14px 14px;
+  border-right: 1px solid #e5e9ef;
+  background: #fff;
+`;
+const Brand = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #202838;
+  font-size: 14px;
+  font-weight: 780;
+`;
+const BrandMark = styled.span`
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 10px;
+  color: #fff;
+  background: linear-gradient(135deg, #ff5f31, #ff8e2c 48%, #146ff5 49%);
+`;
+const Beta = styled.span`
+  padding: 2px 4px;
+  border-radius: 4px;
+  color: #7a8699;
+  background: #f2f5f8;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+`;
+const Messages = styled.div`
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px 0 16px;
+  overflow-y: auto;
+`;
+const Message = styled.p<{ $assistant?: boolean; $user?: boolean }>`
+  align-self: ${props => (props.$user ? 'flex-end' : 'flex-start')};
+  max-width: 92%;
+  margin: 0;
+  padding: 10px 11px;
+  border-radius: ${props => (props.$user ? '14px 14px 4px 14px' : '14px 14px 14px 4px')};
+  color: ${props => (props.$user ? '#fff' : '#4c586a')};
+  background: ${props => (props.$user ? 'linear-gradient(135deg, #ff6e30, #ff9740)' : '#f4f6f9')};
+  font-size: 12px;
+  line-height: 1.45;
+`;
+const Suggestions = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 0 13px;
+`;
+const Suggestion = styled(Chip)`
+  &:disabled { opacity: .55; cursor: default; }
+`;
+const Composer = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 8px;
+  border: 1px solid #dfe5ed;
+  border-radius: 13px;
+`;
+const AttachButton = styled(IconButton)`
+  color: #8d98a9;
+`;
+const SendButton = styled(IconButton)`
+  width: 27px;
+  height: 27px;
+  border-radius: 9px;
+`;
+const Typing = styled.span`
+  span { display: inline-block; animation: pulse 1.1s infinite; }
+  span:nth-child(2) { animation-delay: 120ms; }
+  span:nth-child(3) { animation-delay: 240ms; }
+  @keyframes pulse { 50% { opacity: .25; } }
+`;
+const Disclaimer = styled.p`
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 9px 0 0;
+  color: #a0a9b7;
+  font-size: 9px;
+`;

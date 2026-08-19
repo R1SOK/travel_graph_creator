@@ -2,8 +2,8 @@ import type { ButtonHTMLAttributes, ElementType, MouseEventHandler } from 'react
 import { forwardRef } from 'react';
 import styled, { css } from 'styled-components';
 
-type ButtonSize = 'm' | 'l';
-type ButtonVariant = 'primary' | 'secondary' | 'ghost';
+type ButtonSize = 's' | 'm' | 'l';
+type ButtonVariant = 'primary' | 'accent' | 'secondary' | 'ghost';
 
 type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'disabled' | 'onClick'> & {
   as?: ElementType;
@@ -20,6 +20,12 @@ type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'disabled' | 'o
 };
 
 const sizeStyles = {
+  s: css`
+    height: 32px;
+    border-radius: 9px;
+    padding: 0 12px;
+    font-size: 12px;
+  `,
   l: css`
     height: 56px;
     border-radius: var(--ds-primitive-radius-500);
@@ -35,6 +41,11 @@ const sizeStyles = {
 } satisfies Record<ButtonSize, ReturnType<typeof css>>;
 
 const variantStyles = {
+  accent: css`
+    border-color: transparent;
+    background: #146ff5;
+    color: #fff;
+  `,
   ghost: css`
     border-color: transparent;
     background: transparent;
@@ -42,13 +53,13 @@ const variantStyles = {
   `,
   primary: css`
     border-color: transparent;
-    background: var(--ds-color-controls-buttons-primary-bg);
-    color: var(--ds-color-controls-buttons-primary-content);
+    background: linear-gradient(90deg, #ff6633, #ff8e2c);
+    color: #fff;
   `,
   secondary: css`
-    border-color: transparent;
-    background: var(--ds-color-controls-buttons-secondary-bg);
-    color: var(--ds-color-controls-buttons-secondary-content);
+    border-color: #e2e7ed;
+    background: #fff;
+    color: #536175;
   `,
 } satisfies Record<ButtonVariant, ReturnType<typeof css>>;
 
@@ -118,6 +129,11 @@ const Root = styled.button<{
 
   ${({ $size }) => sizeStyles[$size]}
   ${({ $variant }) => variantStyles[$variant]}
+
+  &:not(:disabled):hover {
+    filter: brightness(0.98);
+    transform: translateY(-1px);
+  }
 
   &:disabled,
   &[aria-disabled='true'] {
