@@ -1,0 +1,734 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.local/schemas/travel-graph-draft.schema.json",
+  "title": "TravelGraphDraft",
+  "description": "LLM-facing planning contract. Contains only route structure, user intent and search intents. Must not contain real provider offers, prices, availability, booking URLs, offer hashes or provider refs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "tripIntent",
+    "travellers",
+    "nodes",
+    "stages",
+    "routeChoiceGroups",
+    "assumptions",
+    "unresolved"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "draft-1.0.0",
+      "description": "Version of the LLM planning contract."
+    },
+    "tripIntent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "tripType",
+        "optimizationGoal",
+        "startDate",
+        "endDate",
+        "dateFlexibilityDays",
+        "currency",
+        "budgetTotalMax",
+        "notes"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Short human-readable trip title."
+        },
+        "tripType": {
+          "type": "string",
+          "enum": [
+            "one_way",
+            "round_trip",
+            "multi_city",
+            "open_jaw"
+          ],
+          "description": "High-level itinerary shape inferred from the request."
+        },
+        "optimizationGoal": {
+          "type": "string",
+          "enum": [
+            "balanced",
+            "cheapest",
+            "fastest",
+            "comfort",
+            "custom"
+          ],
+          "description": "Primary planning objective. Use balanced when the user gave no explicit priority."
+        },
+        "startDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "Trip start date if known, otherwise null."
+        },
+        "endDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "Trip end date if known, otherwise null."
+        },
+        "dateFlexibilityDays": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30,
+          "description": "Allowed date shift in days. Use 0 unless flexibility is stated or clearly implied."
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 3,
+          "description": "Preferred display/search currency, normally RUB."
+        },
+        "budgetTotalMax": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Maximum total trip budget if explicitly stated; otherwise null."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Compact normalized preferences that do not fit structured fields. Empty string if none."
+        }
+      }
+    },
+    "travellers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "adults",
+        "children",
+        "infants",
+        "childrenAges"
+      ],
+      "properties": {
+        "adults": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9,
+          "description": "Adults. Default to 1 when unspecified."
+        },
+        "children": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9,
+          "description": "Children aged 2-11 for avia-style search semantics when known; otherwise 0."
+        },
+        "infants": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9,
+          "description": "Infants under 2 when known; otherwise 0."
+        },
+        "childrenAges": {
+          "type": "array",
+          "maxItems": 9,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 17
+          },
+          "description": "Exact child ages when provided. Empty array when unknown or no children."
+        }
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 50,
+      "description": "City-level nodes only. Real hotels and transport points are added during backend enrichment.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "type",
+          "name",
+          "country",
+          "role",
+          "required",
+          "visitIntent",
+          "hotelSearchIntent"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "description": "Stable local LLM id such as city_1. Must be unique inside the draft."
+          },
+          "type": {
+            "type": "string",
+            "const": "city"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "Canonical human city/locality name."
+          },
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 120,
+            "description": "Country if known from the request or common unambiguous interpretation, otherwise null."
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "origin",
+              "destination",
+              "stopover",
+              "transit",
+              "optional"
+            ],
+            "description": "Role of this city in the planned route."
+          },
+          "required": {
+            "type": "boolean",
+            "description": "True when the trip cannot satisfy the user request without this city."
+          },
+          "visitIntent": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "arriveOn",
+              "departOn",
+              "nights",
+              "purpose",
+              "notes"
+            ],
+            "properties": {
+              "arriveOn": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date",
+                "description": "Planned arrival date if derivable, otherwise null."
+              },
+              "departOn": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date",
+                "description": "Planned departure date if derivable, otherwise null."
+              },
+              "nights": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 90,
+                "description": "Planned nights if known. Transit can use 0. Unknown is null."
+              },
+              "purpose": {
+                "type": "string",
+                "enum": [
+                  "start",
+                  "stay",
+                  "transit",
+                  "activity_base",
+                  "end",
+                  "mixed"
+                ],
+                "description": "Why the city exists in the itinerary."
+              },
+              "notes": {
+                "type": "string",
+                "maxLength": 500,
+                "description": "City-specific intent, e.g. more sea, nightlife, excursion base. Empty string if none."
+              }
+            }
+          },
+          "hotelSearchIntent": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "enabled",
+              "desiredOptions",
+              "pricePerNightMax",
+              "stars",
+              "minRating",
+              "breakfastIncluded",
+              "freeCancellation",
+              "hotelTypes",
+              "hotelAmenities",
+              "roomAmenities",
+              "selectionStrategy",
+              "notes"
+            ],
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "description": "Whether backend should search hotels for this city when dates are available."
+              },
+              "desiredOptions": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10,
+                "description": "How many hotel cards backend should aim to return. Use 3 by default when enabled, otherwise 0."
+              },
+              "pricePerNightMax": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "Hard per-night hotel budget if specified, otherwise null."
+              },
+              "stars": {
+                "type": "array",
+                "uniqueItems": true,
+                "maxItems": 6,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 5
+                },
+                "description": "Allowed hotel star ratings. Empty array means no star filter."
+              },
+              "minRating": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 10,
+                "description": "Minimum rating if requested, otherwise null."
+              },
+              "breakfastIncluded": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "True/false only if user cares; null means no constraint."
+              },
+              "freeCancellation": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "True/false only if user cares; null means no constraint."
+              },
+              "hotelTypes": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "hotel",
+                    "apartments",
+                    "hostel",
+                    "aparthotel",
+                    "guesthouse"
+                  ]
+                },
+                "description": "Allowed property types. Empty array means no filter."
+              },
+              "hotelAmenities": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "pool",
+                    "parking",
+                    "wifi",
+                    "spa",
+                    "transfer",
+                    "kid_friendly",
+                    "pet_friendly",
+                    "kitchen",
+                    "fitness",
+                    "sauna",
+                    "jacuzzi",
+                    "aquapark",
+                    "kids_pool",
+                    "beach",
+                    "elevator",
+                    "minibar",
+                    "fridge",
+                    "buffet"
+                  ]
+                },
+                "description": "Tutu-compatible property amenity aliases. Empty array means no filter."
+              },
+              "roomAmenities": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "sea_view",
+                    "mountain_view",
+                    "view",
+                    "balcony",
+                    "air_conditioner",
+                    "private_bath",
+                    "room_wifi",
+                    "room_kitchen",
+                    "workspace"
+                  ]
+                },
+                "description": "Tutu-compatible room amenity aliases. Empty array means no filter."
+              },
+              "selectionStrategy": {
+                "type": "string",
+                "enum": [
+                  "balanced",
+                  "cheapest",
+                  "best_rated",
+                  "custom"
+                ],
+                "description": "How backend should rank the returned hotel candidates."
+              },
+              "notes": {
+                "type": "string",
+                "maxLength": 500,
+                "description": "Hotel preference not expressible by current Tutu filters. Empty string if none."
+              }
+            }
+          }
+        }
+      }
+    },
+    "stages": {
+      "type": "array",
+      "maxItems": 100,
+      "description": "Potential city-to-city travel legs. Several stages may belong to alternative route branches.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "fromCityNodeId",
+          "toCityNodeId",
+          "orderHint",
+          "departureDate",
+          "label",
+          "required",
+          "transportIntents"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "description": "Unique local stage id such as stage_1."
+          },
+          "fromCityNodeId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Must reference an existing city node id."
+          },
+          "toCityNodeId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Must reference an existing city node id and differ from fromCityNodeId."
+          },
+          "orderHint": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 200,
+            "description": "Approximate chronological layer for UI/layout. Equal values are allowed for parallel alternatives."
+          },
+          "departureDate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Search date if known, otherwise null. Backend must defer provider search when the provider requires a date."
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Compact route label for UI/debugging."
+          },
+          "required": {
+            "type": "boolean",
+            "description": "True only if this exact leg is mandatory across the intended route; false for branch-specific alternatives."
+          },
+          "transportIntents": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "description": "Provider-search intents. Multiple items may use the same mode when the model needs explicit endpoint scopes such as SVO vs VKO or BKK vs HKT.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "mode",
+                "enabled",
+                "desiredOptions",
+                "optimizeFor",
+                "directOnly",
+                "priceMax",
+                "originPointHint",
+                "destinationPointHint",
+                "carrierHints",
+                "serviceClassHint",
+                "notes"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "pattern": "^[A-Za-z0-9._:-]+$",
+                  "description": "Unique intent id within the whole draft."
+                },
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "avia",
+                    "railway",
+                    "bus",
+                    "etrain",
+                    "ferry",
+                    "car",
+                    "local_transfer",
+                    "other"
+                  ]
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "desiredOptions": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10,
+                  "description": "Number of offer cards backend should aim to keep from this search intent. Default behavior is 3."
+                },
+                "optimizeFor": {
+                  "type": "string",
+                  "enum": [
+                    "balanced",
+                    "price",
+                    "time"
+                  ],
+                  "description": "Search/ranking objective for this transport intent."
+                },
+                "directOnly": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ],
+                  "description": "True for explicit nonstop/direct-only request, false if transfers are allowed, null if unspecified."
+                },
+                "priceMax": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "description": "Hard price cap for this transport search if stated, otherwise null."
+                },
+                "originPointHint": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 120,
+                  "description": "Optional airport/station scope such as SVO or Шереметьево. Null means city-wide search."
+                },
+                "destinationPointHint": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 120,
+                  "description": "Optional airport/station scope such as BKK or Суварнабхуми. Null means city-wide search."
+                },
+                "carrierHints": {
+                  "type": "array",
+                  "maxItems": 10,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "description": "Only carriers explicitly requested by the user. Backend must resolve/verify them against provider facets before applying a filter. Empty array means no carrier constraint."
+                },
+                "serviceClassHint": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "economy",
+                    "premium_economy",
+                    "business",
+                    "first",
+                    null
+                  ],
+                  "description": "Cabin/service class preference when meaningful; null when unspecified."
+                },
+                "notes": {
+                  "type": "string",
+                  "maxLength": 500,
+                  "description": "Search-specific intent not represented by structured fields. Must not contain invented provider facts."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "routeChoiceGroups": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "Explicit route-level alternatives. Each option is a sequence of stage ids. This models branches such as direct vs via Moscow, or arrive in Bangkok vs Phuket.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "orderHint",
+          "label",
+          "required",
+          "options"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          },
+          "orderHint": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 200,
+            "description": "Approximate position of this decision point in the itinerary."
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "required": {
+            "type": "boolean",
+            "description": "True when exactly one option from the group must be chosen to form the intended trip."
+          },
+          "options": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "label",
+                "stageIds",
+                "notes"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "pattern": "^[A-Za-z0-9._:-]+$"
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "description": "User-facing route alternative label."
+                },
+                "stageIds": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 20,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "description": "Ordered stages composing this branch."
+                },
+                "notes": {
+                  "type": "string",
+                  "maxLength": 500,
+                  "description": "Reasoning-independent description of what this branch means. No invented prices/times."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300
+      },
+      "description": "Explicit planning assumptions the model had to make because the user did not specify them."
+    },
+    "unresolved": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "blocking"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "missing_start_date",
+              "missing_stage_date",
+              "missing_stay_dates",
+              "missing_passenger_ages",
+              "ambiguous_place",
+              "unsupported_transport_mode",
+              "other"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "blocking": {
+            "type": "boolean",
+            "description": "True only when backend cannot execute the corresponding provider operation without resolving it."
+          }
+        }
+      },
+      "description": "Known gaps for backend/UI. The model should still return the best possible draft instead of asking questions."
+    }
+  }
+}

@@ -1,0 +1,139 @@
+import asyncio
+from collections.abc import AsyncIterable
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+from typing import Any, Literal
+from fastapi.sse import EventSourceResponse, ServerSentEvent
+from loguru import logger
+
+from contracts.stream import (
+    StreamCompletedData,
+    StreamErrorData,
+    StreamStartedData,
+)
+from contracts.travel import TravelStreamRequest
+from presentations.dependencies import TravelStreamServiceDep
+
+
+router = APIRouter(
+    prefix="/v1/travel",
+    tags=["travel"],
+)
+
+
+class EnrichRequest(BaseModel):
+    graph: dict[str, Any]
+    kind: Literal["transport", "hotels"]
+    city_id: str | None = None
+
+
+@router.post("/enrich")
+async def enrich_graph(payload: EnrichRequest) -> dict[str, Any]:
+    from services.travel_planner.service import travel_providers
+    from services.travel_planner.schema_validator import travel_schema_validator
+    from settings.settings import settings
+
+    if not settings.TUTU_MCP_ENABLED:
+        raise HTTPException(status_code=503, detail="Поиск Tutu отключён")
+    if travel_schema_validator.validate_graph(payload.graph):
+        raise HTTPException(status_code=422, detail="Некорректный маршрут")
+    stages = payload.graph.get("stages", [])
+    selections = payload.graph.get("selections", {}).get("transport", [])
+    complete = bool(stages) and all(
+        any(choice.get("stageId") == stage.get("id") and any(
+            edge.get("id") == choice.get("edgeId") and edge.get("stageId") == stage.get("id")
+            and any(option.get("id") == choice.get("optionId") for option in edge.get("options", []))
+            for edge in payload.graph.get("edges", [])
+        ) for choice in selections)
+        for stage in stages
+    )
+    if payload.kind == "hotels" and not payload.city_id and not complete:
+        raise HTTPException(status_code=409, detail="Сначала выберите транспорт на каждом этапе")
+    if payload.kind == "hotels" and payload.city_id:
+        city = next((node for node in payload.graph.get("nodes", []) if node.get("type") == "city" and node.get("id") == payload.city_id), None)
+        if not city:
+            raise HTTPException(status_code=404, detail="Город не найден")
+        visit = city.get("visit") or {}
+        if not visit.get("arriveOn") or not visit.get("departOn") or not visit.get("nights"):
+            raise HTTPException(status_code=422, detail="Укажите даты проживания")
+    result = await travel_providers.enrich(payload.graph, hotels=payload.kind == "hotels", city_id=payload.city_id)
+    if travel_schema_validator.validate_graph(result):
+        raise HTTPException(status_code=502, detail="Результат поиска не прошёл проверку")
+    return result
+
+
+@router.post(
+    "/stream",
+    response_class=EventSourceResponse,
+)
+async def travel_stream(
+    payload: TravelStreamRequest,
+    service: TravelStreamServiceDep,
+) -> AsyncIterable[ServerSentEvent]:
+    stream_id = uuid4()
+    sequence = 0
+
+    def make_event(
+        *,
+        event: str,
+        data: object,
+    ) -> ServerSentEvent:
+        nonlocal sequence
+
+        sequence += 1
+
+        return ServerSentEvent(
+            event=event,
+            id=f"{stream_id}:{sequence}",
+            data=data,
+        )
+
+    yield make_event(
+        event="stream.started",
+        data=StreamStartedData(
+            stream_id=stream_id,
+            client_request_id=payload.client_request_id,
+        ),
+    )
+
+    try:
+        async for service_event in service.stream(
+            request=payload,
+            stream_id=stream_id,
+        ):
+            yield make_event(
+                event=service_event.event,
+                data=service_event.data,
+            )
+
+        yield make_event(
+            event="stream.completed",
+            data=StreamCompletedData(
+                stream_id=stream_id,
+            ),
+        )
+
+    except asyncio.CancelledError:
+        # Клиент закрыл соединение / отменил fetch.
+        raise
+
+    except Exception:
+        logger.exception(
+            "Travel stream failed",
+            extra={
+                "stream_id": str(stream_id),
+                "client_request_id": payload.client_request_id,
+            },
+        )
+
+        yield make_event(
+            event="stream.error",
+            data=StreamErrorData(
+                stream_id=stream_id,
+                code="internal_error",
+                message="Failed to process travel request",
+                retryable=True,
+            ),
+        )
