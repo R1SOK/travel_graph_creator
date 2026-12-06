@@ -2,7 +2,9 @@ import asyncio
 from collections.abc import AsyncIterable
 from uuid import uuid4
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+from typing import Any, Literal
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from loguru import logger
 
@@ -19,6 +21,48 @@ router = APIRouter(
     prefix="/v1/travel",
     tags=["travel"],
 )
+
+
+class EnrichRequest(BaseModel):
+    graph: dict[str, Any]
+    kind: Literal["transport", "hotels"]
+    city_id: str | None = None
+    hotel_page: int = Field(default=1, ge=1, le=100)
+
+
+@router.post("/enrich")
+async def enrich_graph(payload: EnrichRequest) -> dict[str, Any]:
+    from services.travel_planner.service import travel_providers
+    from services.travel_planner.schema_validator import travel_schema_validator
+    from settings.settings import settings
+
+    if not settings.TUTU_MCP_ENABLED:
+        raise HTTPException(status_code=503, detail="Поиск Tutu отключён")
+    if travel_schema_validator.validate_graph(payload.graph):
+        raise HTTPException(status_code=422, detail="Некорректный маршрут")
+    stages = payload.graph.get("stages", [])
+    selections = payload.graph.get("selections", {}).get("transport", [])
+    complete = bool(stages) and all(
+        any(choice.get("stageId") == stage.get("id") and any(
+            edge.get("id") == choice.get("edgeId") and edge.get("stageId") == stage.get("id")
+            and any(option.get("id") == choice.get("optionId") for option in edge.get("options", []))
+            for edge in payload.graph.get("edges", [])
+        ) for choice in selections)
+        for stage in stages
+    )
+    if payload.kind == "hotels" and not payload.city_id and not complete:
+        raise HTTPException(status_code=409, detail="Сначала выберите транспорт на каждом этапе")
+    if payload.kind == "hotels" and payload.city_id:
+        city = next((node for node in payload.graph.get("nodes", []) if node.get("type") == "city" and node.get("id") == payload.city_id), None)
+        if not city:
+            raise HTTPException(status_code=404, detail="Город не найден")
+        visit = city.get("visit") or {}
+        if not visit.get("arriveOn") or not visit.get("departOn") or not visit.get("nights"):
+            raise HTTPException(status_code=422, detail="Укажите даты проживания")
+    result = await travel_providers.enrich(payload.graph, hotels=payload.kind == "hotels", city_id=payload.city_id, hotel_page=payload.hotel_page)
+    if travel_schema_validator.validate_graph(result):
+        raise HTTPException(status_code=502, detail="Результат поиска не прошёл проверку")
+    return result
 
 
 @router.post(

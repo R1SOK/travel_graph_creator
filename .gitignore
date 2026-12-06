@@ -65,6 +65,13 @@ frontend/build/
 .env
 .env.*
 *.env
+!.env.example
+.local/
+*.key
+*.p12
+*.pfx
+*.db
+*.sqlite3
 
 # --- Docker / прочее ---
 

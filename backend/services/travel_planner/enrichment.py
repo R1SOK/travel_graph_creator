@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import re
 from copy import deepcopy
+from datetime import datetime
 from typing import Any, Protocol
 
 from loguru import logger
@@ -33,7 +34,7 @@ class TutuGraphEnricher:
         self._client = client
         self._offers_per_search = offers_per_search
 
-    async def enrich(self, graph: dict[str, Any]) -> dict[str, Any]:
+    async def enrich(self, graph: dict[str, Any], *, hotels: bool = False, city_id: str | None = None, hotel_page: int = 1) -> dict[str, Any]:
         enriched = deepcopy(graph)
         cities = {
             str(node["id"]): node
@@ -42,7 +43,10 @@ class TutuGraphEnricher:
         }
         jobs: list[tuple[str, str, Any]] = []
 
-        for stage in enriched.get("stages", []):
+        stages = sorted(enriched.get("stages", []), key=lambda stage: stage.get("order", 0))
+        selected_ids = {item.get("stageId") for item in enriched.get("selections", {}).get("transport", [])}
+        active_stage = next((stage for stage in stages if stage.get("id") not in selected_ids), None)
+        for stage in ([] if hotels else ([active_stage] if active_stage else [])):
             source = cities.get(str(stage.get("fromCityNodeId")))
             target = cities.get(str(stage.get("toCityNodeId")))
             if source is None or target is None or not stage.get("departureDate"):
@@ -67,6 +71,18 @@ class TutuGraphEnricher:
                         if mode == "other"
                         else intent.get("id")
                     )
+                    # Preserve a confirmed ticket while its stage/search stays unchanged.
+                    # The projector has already removed edges of changed stages.
+                    selected = enriched.get("selections", {}).get("transport", [])
+                    if any(
+                        choice.get("stageId") == stage["id"]
+                        and existing.get("id") == choice.get("edgeId")
+                        and existing.get("mode") == search_mode
+                        and any(option.get("id") == choice.get("optionId") for option in existing.get("options", []))
+                        for choice in selected
+                        for existing in enriched.get("edges", [])
+                    ):
+                        continue
                     jobs.append((
                         "transport",
                         f"{stage['id']}:{provider_intent.get('id') or search_mode}",
@@ -79,19 +95,21 @@ class TutuGraphEnricher:
                         ),
                     ))
 
-        for city in cities.values():
+        for city in (cities.values() if hotels and (city_id is not None or (stages and active_stage is None)) else []):
+            if city_id is not None and city.get("id") != city_id:
+                continue
             intent = (city.get("extensions") or {}).get("hotelSearchIntent") or {}
             visit = city.get("visit") or {}
             if (
-                intent.get("enabled") is True
+                (city_id is not None or intent.get("enabled") is True)
                 and visit.get("arriveOn")
                 and visit.get("departOn")
-                and visit.get("nights", 0) > 0
+                and (visit.get("nights") or 0) > 0
             ):
                 jobs.append((
                     "hotels",
                     str(city["id"]),
-                    self._search_hotels(enriched, city, intent),
+                    self._search_hotels(enriched, city, intent, page=hotel_page),
                 ))
 
         results = await asyncio.gather(
@@ -118,9 +136,24 @@ class TutuGraphEnricher:
                 continue
             provider_used = True
             if kind == "transport":
-                enriched.setdefault("edges", []).append(result)
+                # An unchanged stage can already contain an older search result.
+                enriched["edges"] = [edge for edge in enriched.get("edges", []) if edge.get("id") != result["id"]]
+                enriched["edges"].append(result)
             else:
-                enriched.setdefault("nodes", []).extend(result)
+                result, has_more = result
+                # Refresh provider results without duplicating the same hotel node.
+                incoming_ids = {node["id"] for node in result}
+                selected_ids = {item.get("hotelNodeId") for item in enriched.get("selections", {}).get("hotels", [])}
+                enriched["nodes"] = [
+                    node for node in enriched.get("nodes", [])
+                    if node.get("id") not in incoming_ids and not (
+                        hotel_page == 1 and node.get("type") == "hotel" and node.get("parentCityId") == entity_id
+                        and node.get("id") not in selected_ids
+                    )
+                ]
+                enriched["nodes"].extend(result)
+                pages = enriched.setdefault("extensions", {}).setdefault("hotelSearchPages", {})
+                pages[entity_id] = {"page": hotel_page, "hasMore": has_more}
 
         if provider_used:
             providers = enriched.setdefault("meta", {}).setdefault("providers", [])
@@ -142,12 +175,19 @@ class TutuGraphEnricher:
             10,
         )
         context = graph.get("tripContext") or {}
+        edge_id = _safe_id(f"edge:tutu:{stage['id']}:{intent.get('id') or mode}")
+        rejected = [item for item in (graph.get("extensions") or {}).get("rejectedTransportOptions", []) if item.get("stageId") == stage["id"] and item.get("edgeId") == edge_id]
+        previous = next((edge for edge in graph.get("edges", []) if edge.get("id") == edge_id), {})
+        rejected_ids = {item.get("optionId") for item in rejected}
+        previous_options = previous.get("options") or []
+        previous_page = (previous.get("sourceMeta") or {}).get("page") or 1
+        page = previous_page + 1 if previous_options and all(option.get("id") in rejected_ids for option in previous_options) else 1 + len(rejected) // desired
         arguments: dict[str, Any] = {
             "origin": intent.get("originPointHint") or source["name"],
             "destination": intent.get("destinationPointHint") or target["name"],
             "departure_date": stage["departureDate"],
-            "page_size": desired,
-            "page": 1,
+            "page_size": 30,
+            "page": page,
             "sort": _sort_for(intent.get("optimizeFor")),
             "view": "compact",
         }
@@ -172,20 +212,40 @@ class TutuGraphEnricher:
 
         payload = await self._client.call_tool(self._transport_tools[mode], arguments)
         offers = payload.get("offers") if isinstance(payload.get("offers"), list) else []
+        meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
+        last_page = page
+        partial = False
+        # Tutu limits each page to 30. Fetch the remaining available pages,
+        # with a safety cap to avoid unbounded provider requests.
+        while meta.get("has_more") is True and last_page < page + 9:
+            next_page = last_page + 1
+            try:
+                next_payload = await self._client.call_tool(self._transport_tools[mode], {**arguments, "page": next_page})
+            except Exception:
+                partial = True
+                break
+            next_offers = next_payload.get("offers") if isinstance(next_payload.get("offers"), list) else []
+            if not next_offers:
+                partial = True
+                break
+            offers.extend(next_offers)
+            meta = next_payload.get("meta") if isinstance(next_payload.get("meta"), dict) else {}
+            last_page = next_page
         options = [
             _transport_option(offer, rank)
-            for rank, offer in enumerate(offers[:desired], start=1)
+            for rank, offer in enumerate(offers, start=1)
             if isinstance(offer, dict)
         ]
-        meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
+        options = [option for option in options if option.get("id") not in rejected_ids]
+        options = list({option["id"]: option for option in options}.values())
         return {
-            "id": _safe_id(f"edge:tutu:{stage['id']}:{intent.get('id') or mode}"),
+            "id": edge_id,
             "type": "transport",
             "stageId": stage["id"],
             "fromNodeId": source["id"],
             "toNodeId": target["id"],
             "mode": mode,
-            "displayLimit": desired,
+            "displayLimit": min(len(options) or 1, 20),
             "availability": "available" if options else "unavailable",
             "searchContext": {
                 "departureDate": stage["departureDate"],
@@ -199,6 +259,8 @@ class TutuGraphEnricher:
             "options": options,
             "sourceMeta": {
                 "provider": "tutu-mcp",
+                "page": last_page,
+                "partial": partial,
                 "totalMatched": meta.get("total_matched"),
                 "hasMore": meta.get("has_more"),
                 "resolvedFrom": meta.get("from"),
@@ -213,20 +275,18 @@ class TutuGraphEnricher:
         graph: dict[str, Any],
         city: dict[str, Any],
         intent: dict[str, Any],
-    ) -> list[dict[str, Any]]:
+        *, page: int = 1,
+    ) -> tuple[list[dict[str, Any]], bool]:
         visit = city["visit"]
         context = graph.get("tripContext") or {}
-        desired = min(
-            max(int(intent.get("desiredOptions") or self._offers_per_search), 1),
-            10,
-        )
+        desired = 10
         arguments: dict[str, Any] = {
             "city_name": city["name"],
             "check_in": visit["arriveOn"],
             "check_out": visit["departOn"],
             "adults": max(int(context.get("adults") or 1), 1),
             "children_ages": context.get("childrenAges") or [],
-            "page": 1,
+            "page": page,
             "page_size": desired,
             "view": "compact",
         }
@@ -242,7 +302,7 @@ class TutuGraphEnricher:
         payload = await self._client.call_tool("search_hotels", arguments)
         hotels = payload.get("hotels") if isinstance(payload.get("hotels"), list) else []
         stay = payload.get("stay") if isinstance(payload.get("stay"), dict) else {}
-        return [
+        result = [
             _hotel_node(
                 hotel,
                 city_id=str(city["id"]),
@@ -255,12 +315,19 @@ class TutuGraphEnricher:
             for hotel in hotels[:desired]
             if isinstance(hotel, dict) and isinstance(hotel.get("best_offer"), dict)
         ]
+        meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
+        has_more = meta.get("has_more") if isinstance(meta.get("has_more"), bool) else len(hotels) >= desired
+        return result, has_more
 
 
 def _transport_option(offer: dict[str, Any], rank: int) -> dict[str, Any]:
     segments: list[dict[str, Any]] = []
+    raw_segment_count = 0
     for leg in offer.get("legs") or []:
         for segment in leg.get("segments") or []:
+            raw_segment_count += 1
+            if not isinstance(segment, dict):
+                continue
             if not all(segment.get(key) for key in ("from", "to", "departure_at", "arrival_at")):
                 continue
             segments.append({
@@ -272,6 +339,7 @@ def _transport_option(offer: dict[str, Any], rank: int) -> dict[str, Any]:
                 "carrier": segment.get("carrier"),
                 "number": segment.get("voyage_no"),
             })
+    segment_details_available = bool(segments) and len(segments) == raw_segment_count
     if not segments:
         segments = [{
             "from": _place_endpoint("Пункт отправления", None),
@@ -290,11 +358,16 @@ def _transport_option(offer: dict[str, Any], rank: int) -> dict[str, Any]:
         "providerOfferId": str(offer.get("offer_id")) if offer.get("offer_id") else None,
         "bookability": "single_checkout" if checkout_url else "search_only",
         "price": _money(offer.get("price"), basis="search_total"),
-        "durationMin": max(int(offer.get("duration_min") or 0), 0),
+        "durationMin": _elapsed_minutes(offer),
         "departureAt": offer["departure_at"],
         "arrivalAt": offer["arrival_at"],
         "carriers": [str(item) for item in offer.get("carriers") or []],
         "segments": segments,
+        "extensions": {
+            "segmentDetailsAvailable": segment_details_available,
+            "selfTransfer": offer.get("is_multi_pnr") is True,
+            "selfTransferNote": offer.get("multi_pnr_note"),
+        },
         "booking": {
             "kind": "deeplink" if checkout_url else "search_redirect",
             "primaryUrl": checkout_url or search_url,
@@ -461,6 +534,20 @@ def _copy_filter(
 
 def _safe_id(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9._:-]+", "-", value)[:160]
+
+
+def _elapsed_minutes(offer: dict[str, Any]) -> int:
+    """Use elapsed trip time, including connections, when offsets are present."""
+    try:
+        departure = datetime.fromisoformat(offer["departure_at"].replace("Z", "+00:00"))
+        arrival = datetime.fromisoformat(offer["arrival_at"].replace("Z", "+00:00"))
+        if departure.utcoffset() is not None and arrival.utcoffset() is not None:
+            elapsed = int((arrival - departure).total_seconds() / 60)
+            if elapsed >= 0:
+                return elapsed
+    except (KeyError, TypeError, ValueError, AttributeError):
+        pass
+    return max(int(offer.get("duration_min") or 0), 0)
 
 
 def _sort_for(value: Any) -> str:

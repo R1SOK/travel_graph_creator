@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, Literal
+import re
 
 from langgraph.graph import END, START, StateGraph
 
@@ -9,6 +10,7 @@ from domain.travel_planner.semantic_validation import validate_travel_draft_sema
 from infrastructure.gigachat.client import GigaChatPlannerClient
 from services.travel_planner.draft_hydrator import hydrate_llm_draft, strip_draft_for_llm
 from services.travel_planner.graph_projection import extract_planning_draft
+from services.travel_planner.manual_edits import apply_manual_draft_edits
 from services.travel_planner.schema_validator import TravelSchemaValidator
 from services.travel_planner.state import PlannerState
 
@@ -97,6 +99,15 @@ class TravelPlannerWorkflow:
         draft = raw.get("draft", {})
         hydrated = hydrate_llm_draft(
             draft, previous_draft=state.get("current_draft"))
+        hydrated = apply_manual_draft_edits(hydrated, state.get("source_graph") or {}, state.get("current_draft"))
+        message = state.get("user_message", "").lower()
+        direct = bool(re.search(r"без\s+пересад|прям(?:ой|ые|ые\s+пере|ых|ыми|ым|ого|ые\s+рейс)", message))
+        allow_connections = bool(re.search(r"(?:можно|допустим\w*|разреш\w*)\s+(?:с\s+)?пересад|(?:прям\w*\s+не\s+обязательн)", message))
+        if direct or allow_connections:
+            for stage in hydrated.get("stages", []):
+                for intent in stage.get("transportIntents", []):
+                    if intent.get("mode") == "avia":
+                        intent["directOnly"] = not allow_connections
         return {"planner_result": {**raw, "draft": hydrated}}
 
     def _validate_structure(self, state: PlannerState) -> dict[str, Any]:
@@ -152,7 +163,7 @@ class TravelPlannerWorkflow:
         changed = [entity_id for entity_id in changed if entity_id in valid_ids]
         return {
             "final_draft": turn.draft,
-            "assistant_message": turn.assistant_message,
+            "assistant_message": _normalize_defaults_reply(turn.assistant_message, turn.draft, state.get("current_draft"), state.get("history") or [], state.get("source_graph") or {}),
             "changed_entity_ids": changed,
             "accepted": True,
             "validation_errors": [],
@@ -168,7 +179,7 @@ class TravelPlannerWorkflow:
         if current_draft is None:
             message = (
                 "Не смог построить корректный маршрут по этому сообщению. "
-                "Уточните отправную точку, направление и примерные даты."
+                "Уточните направление или примерные даты поездки."
             )
         return {
             "final_draft": current_draft,
@@ -194,6 +205,42 @@ class TravelPlannerWorkflow:
         if state.get("repair_attempts", 0) < 2:
             return "repair"
         return "fallback"
+
+
+def _normalize_defaults_reply(message: str, draft: dict[str, Any], previous: dict[str, Any] | None, history: list[Any], source_graph: dict[str, Any] | None = None) -> str:
+    """Keep the assistant's clarification consistent with an already known departure city."""
+    origin = next((node for node in draft.get('nodes', []) if isinstance(node, dict) and node.get('role') == 'origin'), None)
+    user_text = ' '.join(str(getattr(item, 'content', '')) for item in history if getattr(item, 'role', None) == 'user')
+    explicit_origin = bool(re.search(r'(?<!\w)из\s+[а-яёa-z]', user_text, re.I))
+    edits = ((source_graph or {}).get('extensions') or {}).get('manualEdits') or {}
+    removed_moscow = any(str(item.get('name') or '').strip().casefold() == 'москва' for item in edits.get('deletedCities', []) if isinstance(item, dict))
+    assumed = not origin and not explicit_origin and not removed_moscow
+    origin_name = str(origin.get('name') or '') if origin else ('Москва' if assumed else '')
+    if not origin_name:
+        return message
+    origin_question = re.compile(r'откуда\s+(?:вы\s+)?(?:вые(?:зжаете|хать)|отправля(?:етесь|ться)|вылета(?:ете|ть)|летите|планируете\s+(?:выехать|лететь|вылететь))', re.I)
+    sentences = re.split(r'(?<=[.!?])\s+|\n+', message)
+    result = []
+    for sentence in sentences:
+        if not origin_question.search(sentence) or re.search(r'аэропорт|вокзал', sentence, re.I):
+            result.append(sentence)
+            continue
+        if re.search(r'дат|когда|месяц|сезон|период|числ', sentence, re.I):
+            result.append('[ВОПРОС] Какие даты или период поездки вам подходят?')
+        has_destination = any(isinstance(node, dict) and node.get('role') in ('destination', 'optional', 'stopover') for node in draft.get('nodes', []))
+        if not has_destination and re.search(r'(?<!от)куда|направлен|стран|город назначения', sentence, re.I):
+            result.append('[ВОПРОС] Какое направление вам интересно?')
+    message = '\n'.join(part for part in result if part.strip()).strip()
+    travellers = draft.get('travellers') or {}
+    if not previous and origin_name.casefold() == 'москва':
+        facts = []
+        if not re.search(r'москв', message, re.I):
+            facts.append('отправление — Москва')
+        if travellers.get('adults') == 1 and not travellers.get('children') and not travellers.get('infants') and not re.search(r'1\s*(?:чел|путешественник|взросл)|один\s+(?:человек|путешественник|взросл)', message, re.I):
+            facts.append('1 путешественник')
+        if facts:
+            message = ('По умолчанию: ' + ', '.join(facts) + '.\n\n' + message).strip()
+    return message or 'Укажите направление или даты поездки.'
 
 
 def _collect_entity_ids(draft: dict[str, Any]) -> set[str]:

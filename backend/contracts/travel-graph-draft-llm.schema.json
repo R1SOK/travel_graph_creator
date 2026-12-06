@@ -141,7 +141,7 @@
     },
     "nodes": {
       "type": "array",
-      "minItems": 1,
+      "minItems": 0,
       "maxItems": 50,
       "description": "City-level nodes only. Real hotels and transport points are added during backend enrichment.",
       "items": {

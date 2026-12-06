@@ -11,6 +11,8 @@ from contracts.travel import TravelStreamRequest
 from domain.travel_planner.errors import TravelPlannerError
 from infrastructure.gigachat.client import GigaChatPlannerClient
 from infrastructure.tutu.client import TutuMcpClient
+from infrastructure.aviasales.client import AviasalesMcpClient
+from services.travel_planner.aviasales import TravelProviders
 from services.travel_planner.enrichment import TutuGraphEnricher
 from services.travel_planner.graph_projection import draft_graph_projector
 from services.travel_planner.schema_validator import travel_schema_validator
@@ -24,7 +26,7 @@ class LangGraphTravelStreamService:
         self,
         *,
         workflow: TravelPlannerWorkflow,
-        enricher: TutuGraphEnricher | None = None,
+        enricher: TutuGraphEnricher | TravelProviders | None = None,
     ) -> None:
         self._workflow = workflow
         self._enricher = enricher
@@ -190,11 +192,16 @@ tutu_graph_enricher = TutuGraphEnricher(
     client=tutu_mcp_client,
     offers_per_search=settings.TUTU_MCP_OFFERS_PER_SEARCH,
 )
+aviasales_client = (
+    AviasalesMcpClient(settings.AVIASALES_MCP_URL, settings.AVIASALES_MCP_AUTH_TOKEN, settings.AVIASALES_MCP_TIMEOUT_SECONDS)
+    if settings.AVIASALES_MCP_URL and settings.AVIASALES_MCP_AUTH_TOKEN else None
+)
+travel_providers = TravelProviders(tutu_graph_enricher, aviasales_client)
 travel_planner_workflow = TravelPlannerWorkflow(
     client=gigachat_planner_client,
     schema_validator=travel_schema_validator,
 )
 langgraph_travel_stream_service = LangGraphTravelStreamService(
     workflow=travel_planner_workflow,
-    enricher=tutu_graph_enricher if settings.TUTU_MCP_ENABLED else None,
+    enricher=travel_providers if settings.TUTU_MCP_ENABLED else None,
 )

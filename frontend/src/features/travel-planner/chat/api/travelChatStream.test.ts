@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { parseTravelStreamEvent } from './travelChatStream';
+import { parseTravelStreamEvent, streamTravelChat } from './travelChatStream';
 
 describe('parseTravelStreamEvent', () => {
   it('parses backend assistant deltas without renaming fields', () => {
@@ -29,4 +29,19 @@ describe('parseTravelStreamEvent', () => {
     expect(parseTravelStreamEvent(': ping')).toBeUndefined();
     expect(parseTravelStreamEvent('event: future.event\ndata: {}')).toBeUndefined();
   });
+});
+
+it('aborts an in-flight request when leaving the conversation', async () => {
+  const controller = new AbortController();
+  vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+    init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+  })));
+  try {
+    const request = streamTravelChat({ chat_history: [], current_graph: {} }, () => {}, controller.signal);
+    controller.abort();
+    await expect(request).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ signal: controller.signal }));
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

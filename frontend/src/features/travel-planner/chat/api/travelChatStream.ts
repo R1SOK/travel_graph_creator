@@ -43,11 +43,13 @@ export function parseTravelStreamEvent(rawEvent: string): TravelChatStreamEvent 
 export async function streamTravelChat(
   request: TravelStreamRequest,
   onEvent: (event: TravelChatStreamEvent) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   const response = await fetch(`${API_BASE_URL}/v1/travel/stream`, {
     method: 'POST',
     headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
+    signal,
   });
   if (!response.ok || !response.body) {
     throw new Error(`Не удалось открыть поток ответа (${response.status})`);

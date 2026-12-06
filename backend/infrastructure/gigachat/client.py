@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import ssl
 import time
 from typing import Any
 from uuid import uuid4
@@ -24,13 +25,17 @@ from settings.settings import Settings
 
 
 class GigaChatPlannerClient:
-    """Small async GigaChat REST gateway with token caching and bounded retries."""
+    """Direct GigaChat API client with token caching and bounded retries."""
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
         self._access_token: str | None = None
         self._access_token_expires_at = 0.0
         self._token_lock = asyncio.Lock()
+        self._verify: ssl.SSLContext | bool = settings.GIGACHAT_VERIFY_SSL
+        if settings.GIGACHAT_CA_BUNDLE:
+            self._verify = ssl.create_default_context()
+            self._verify.load_verify_locations(cafile=settings.GIGACHAT_CA_BUNDLE)
 
     async def generate_plan(
         self,
@@ -70,15 +75,6 @@ class GigaChatPlannerClient:
         *,
         current_draft: dict[str, Any] | None,
     ) -> list[dict[str, str]]:
-        selected: list[ChatMessage] = []
-        total_chars = 0
-        for message in reversed(history[-self._settings.TRAVEL_MAX_HISTORY_MESSAGES :]):
-            if total_chars + len(message.content) > self._settings.TRAVEL_MAX_HISTORY_CHARS:
-                break
-            selected.append(message)
-            total_chars += len(message.content)
-        selected.reverse()
-
         system_content = build_system_prompt()
         if current_draft is not None:
             system_content += (
@@ -94,7 +90,7 @@ class GigaChatPlannerClient:
         ]
         messages.extend(
             {"role": message.role, "content": message.content}
-            for message in selected
+            for message in history
         )
         return messages
 
@@ -144,7 +140,7 @@ class GigaChatPlannerClient:
         credentials = self._settings.GIGACHAT_CREDENTIALS
         if not credentials:
             raise PlannerConfigurationError(
-                "GIGACHAT_CREDENTIALS (or autorization_key) is not configured"
+                "GIGACHAT_CREDENTIALS is not configured"
             )
         now = time.time()
         if (
@@ -199,12 +195,14 @@ class GigaChatPlannerClient:
         **kwargs: Any,
     ) -> httpx.Response:
         attempts = self._settings.GIGACHAT_MAX_RETRIES + 1
+        if refresh_token_on_401:
+            attempts += 1
         refreshed = False
         last_error: Exception | None = None
         for attempt in range(attempts):
             try:
                 async with httpx.AsyncClient(
-                    verify=self._settings.GIGACHAT_VERIFY_SSL,
+                    verify=self._verify,
                     timeout=self._settings.GIGACHAT_TIMEOUT_SECONDS,
                 ) as client:
                     response = await client.request(method, url, **kwargs)

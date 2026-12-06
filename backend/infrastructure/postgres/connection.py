@@ -40,8 +40,11 @@ def get_engine() -> AsyncEngine:
 
 async def init_db() -> None:
     """Проверить доступность БД на старте приложения"""
-    async with engine.connect() as conn:
+    from persistent.base import Base
+    from persistent import travel_chat  # noqa: F401
+    async with engine.begin() as conn:
         await conn.execute(text("SELECT 1"))
+        await conn.run_sync(Base.metadata.create_all)
 
 
 async def dispose_db() -> None:

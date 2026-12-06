@@ -7,6 +7,7 @@ from settings.settings import settings
 from infrastructure.postgres.connection import init_db, dispose_db
 from presentations.routers.system import router as system_router
 from presentations.routers.travel import router as travel_router
+from presentations.routers.chats import router as chats_router
 
 
 def create_app() -> FastAPI:
@@ -24,6 +25,7 @@ def create_app() -> FastAPI:
 
     app.include_router(system_router)
     app.include_router(travel_router)
+    app.include_router(chats_router)
 
     @app.on_event("startup")
     async def _startup():

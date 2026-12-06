@@ -77,14 +77,10 @@ def _validate_stable_city_ids(
 ) -> list[ValidationIssue]:
     if not previous_draft:
         return []
-    old_by_identity = {
-        (
-            str(node.get("name", "")).casefold(),
-            str(node.get("country") or "").casefold(),
-        ): node.get("id")
-        for node in previous_draft.get("nodes", [])
-        if isinstance(node, dict)
-    }
+    old_by_identity: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for node in previous_draft.get("nodes", []):
+        if isinstance(node, dict):
+            old_by_identity[(str(node.get("name", "")).casefold(), str(node.get("country") or "").casefold())].add(str(node.get("id")))
     issues: list[ValidationIssue] = []
     for index, node in enumerate(draft.get("nodes", [])):
         if not isinstance(node, dict):
@@ -93,13 +89,13 @@ def _validate_stable_city_ids(
             str(node.get("name", "")).casefold(),
             str(node.get("country") or "").casefold(),
         )
-        old_id = old_by_identity.get(identity)
-        if old_id is not None and old_id != node.get("id"):
+        old_ids = old_by_identity.get(identity)
+        if old_ids and str(node.get("id")) not in old_ids:
             issues.append(
                 _issue(
                     "unstable_city_id",
                     f"$.draft.nodes[{index}].id",
-                    f"Existing city must keep id {old_id!r}",
+                    f"Existing city must keep one of its previous IDs: {sorted(old_ids)!r}",
                 )
             )
     return issues
@@ -279,9 +275,21 @@ def validate_travel_draft_semantics(
         )
 
     if trip.get("tripType") == "round_trip" and origins:
+        origin_nodes = [node for node in nodes if str(node.get("id")) in origins]
+        def is_origin_city(node_id: Any) -> bool:
+            node = next((item for item in nodes if str(item.get("id")) == str(node_id)), None)
+            if not node:
+                return False
+            name = str(node.get("name") or "").strip().casefold()
+            country = str(node.get("country") or "").strip().casefold()
+            return bool(name) and any(
+                name == str(origin.get("name") or "").strip().casefold()
+                and (not country or not origin.get("country") or country == str(origin["country"]).strip().casefold())
+                for origin in origin_nodes
+            )
         has_return = any(
-            str(stage.get("toCityNodeId")) in origins
-            and str(stage.get("fromCityNodeId")) not in origins
+            is_origin_city(stage.get("toCityNodeId"))
+            and not is_origin_city(stage.get("fromCityNodeId"))
             for stage in stages
         )
         if not has_return:

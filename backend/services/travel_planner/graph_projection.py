@@ -119,6 +119,9 @@ class DraftGraphProjector:
             if isinstance(existing_extensions, dict)
             else {}
         )
+        if isinstance(extensions.get("rejectedTransportOptions"), list):
+            extensions["rejectedTransportOptions"] = [item for item in extensions["rejectedTransportOptions"]
+                if isinstance(item, dict) and item.get("stageId") in unchanged_stage_ids]
         extensions.update(
             {
                 "planningDraft": deepcopy(draft),

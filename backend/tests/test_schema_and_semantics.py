@@ -24,6 +24,18 @@ def test_valid_draft_passes_both_validation_layers():
     assert validate_travel_draft_semantics(draft) == []
 
 
+def test_round_trip_accepts_separate_return_node_for_same_city_and_preserves_ids():
+    draft = make_valid_draft()
+    returned = deepcopy(draft['nodes'][0])
+    returned.update(id='city_samara_return', role='destination')
+    draft['nodes'].append(returned)
+    draft['stages'][1]['toCityNodeId'] = returned['id']
+    assert validate_travel_draft_semantics(draft) == []
+    assert validate_travel_draft_semantics(deepcopy(draft), previous_draft=draft) == []
+    returned['country'] = 'Другая страна'
+    assert any(issue.code == 'missing_round_trip_return' for issue in validate_travel_draft_semantics(draft))
+
+
 def test_schema_rejects_additional_property():
     draft = make_valid_draft()
     draft["unexpected"] = True

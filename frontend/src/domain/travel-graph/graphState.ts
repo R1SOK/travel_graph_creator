@@ -5,11 +5,13 @@ import type { TravelNodeData } from './types';
 export function mergeGraphNodes(
   current: Node<TravelNodeData>[],
   incoming: Node<TravelNodeData>[],
+  pinnedIds?: Set<string>,
 ): Node<TravelNodeData>[] {
-  const positions = new Map(current.map(node => [node.id, node.position]));
+  const previous = new Map(current.map(node => [node.id, node]));
 
   return incoming.map(node => ({
+    ...previous.get(node.id),
     ...node,
-    position: positions.get(node.id) ?? node.position,
+    position: pinnedIds && !pinnedIds.has(node.id) ? node.position : previous.get(node.id)?.position ?? node.position,
   }));
 }
