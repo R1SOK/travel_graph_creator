@@ -1,4 +1,4 @@
-import { Check, ChevronRight, History, Map, MessageCircle, Plane, Plus, Search, X } from 'lucide-react';
+import { Check, ChevronRight, History, Map, MessageCircle, Plane, Plus, Search, Trash2, X } from 'lucide-react';
 import { Dialog, Popover } from 'radix-ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
@@ -65,6 +65,7 @@ export function HomePage() {
   const [animateEntry, setAnimateEntry] = useState(false);
   const [mobileView, setMobileView] = useState<'chat' | 'route'>('chat');
   const welcomeHistoryRef = useRef<HTMLButtonElement>(null);
+  const deletedChats = useRef(new Set<string>());
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const [selectedNode, setSelectedNode] = useState<TravelNodeData | undefined>();
   const [selectedTransport, setSelectedTransport] = useState<TransportEdgeData | undefined>();
@@ -110,7 +111,7 @@ export function HomePage() {
     const timer = window.setTimeout(() => {
       const snapshot = chats;
       saveQueue.current = saveQueue.current.catch(() => {}).then(async () => {
-        for (const chat of snapshot) await apiClient.put(`/v1/chats/${encodeURIComponent(chat.id)}`, { title: chat.title, messages: chat.messages.filter(message => message.content), graph: chat.graph ?? null });
+        for (const chat of snapshot) if (!deletedChats.current.has(chat.id)) await apiClient.put(`/v1/chats/${encodeURIComponent(chat.id)}`, { title: chat.title, messages: chat.messages.filter(message => message.content), graph: chat.graph ?? null });
         setStorageError(false);
       }).catch(() => { setStorageError(true); });
     }, 500);
@@ -126,6 +127,20 @@ export function HomePage() {
     setAnimateEntry(false); setMobileView('chat');
   };
   const createChat = () => { const chat = newChat(); setChats(current => [chat, ...current]); openChat(chat); };
+  const deleteChat = async (chat: SavedChat) => {
+    if (!window.confirm(`Удалить поездку «${chat.title}»?`)) return;
+    deletedChats.current.add(chat.id);
+    try {
+      await saveQueue.current.catch(() => {});
+      await apiClient.delete(`/v1/chats/${encodeURIComponent(chat.id)}`);
+      localStorage.setItem(storageKey, JSON.stringify(loadChats().filter(item => item.id !== chat.id)));
+      const remaining = chats.filter(item => item.id !== chat.id);
+      const next = remaining[0] ?? newChat();
+      setChats(remaining.length ? remaining : [next]);
+      if (chat.id === activeId) openChat(next);
+      setStorageError(false);
+    } catch { deletedChats.current.delete(chat.id); setStorageError(true); }
+  };
   const setGraph = useCallback((graph: BackendTravelGraph) => { graphRef.current = graph; setTravelGraph(graph); }, []);
   const handleCityRemove = useCallback((cityId: string) => {
     const graph = graphRef.current;
@@ -346,7 +361,7 @@ export function HomePage() {
                 {filteredChats.length === 0 ? <HistoryEmpty>Ничего не найдено. Попробуйте изменить запрос.</HistoryEmpty> : filteredChats.map(chat => {
                   const preview = [...chat.messages].reverse().find(message => message.role === 'user' && message.content)?.content;
                   const active = chat.id === activeId;
-                  return <HistoryItem key={chat.id} type="button" $active={active} onClick={() => { openChat(chat); setHistoryOpen(false); setHistoryQuery(''); }}><span className="item-icon"><MessageCircle size={18} /></span><span className="item-text"><strong>{chat.title}</strong><span>{preview || 'Начните планировать путешествие'}</span></span>{active ? <span className="current"><Check size={14} /> Текущая</span> : <ChevronRight className="item-arrow" size={17} aria-hidden="true" />}</HistoryItem>;
+                  return <div key={chat.id} style={{ display: "flex", alignItems: "center" }}><HistoryItem type="button" $active={active} onClick={() => { openChat(chat); setHistoryOpen(false); setHistoryQuery(''); }}><span className="item-icon"><MessageCircle size={18} /></span><span className="item-text"><strong>{chat.title}</strong><span>{preview || 'Начните планировать путешествие'}</span></span>{active ? <span className="current"><Check size={14} /> Текущая</span> : <ChevronRight className="item-arrow" size={17} aria-hidden="true" />}</HistoryItem><button type="button" aria-label={`Удалить поездку ${chat.title}`} title="Удалить поездку" onClick={() => void deleteChat(chat)} style={{ border: 0, background: "transparent", color: "#718096", cursor: "pointer", padding: 10 }}><Trash2 size={17} /></button></div>;
                 })}
               </HistoryList>
               <HistoryDialogFooter><button onClick={() => { createChat(); setHistoryOpen(false); setHistoryQuery(''); }}><Plus size={17} /> Новая поездка</button></HistoryDialogFooter>

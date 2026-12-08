@@ -29,9 +29,9 @@ OAuth-токен получает backend и хранит только в пам
 В `.env`:
 
 ```env
-GIGACHAT_CREDENTIALS=ваш_Authorization_Key
-GIGACHAT_SCOPE=GIGACHAT_API_PERS
-GIGACHAT_MODEL=GigaChat-3-Ultra
+MODEL_CREDENTIALS=ваш_Authorization_Key
+MODEL_SCOPE=GIGACHAT_API_PERS
+MODEL_MODEL=GigaChat-3-Ultra
 TRAVEL_STREAM_USE_MOCKS=false
 ```
 
@@ -39,10 +39,10 @@ TRAVEL_STREAM_USE_MOCKS=false
 Вся переданная серверу история диалога отправляется в GigaChat.
 Модель должна быть доступна вашему аккаунту.
 
-Для проверки HTTPS используется `GIGACHAT_VERIFY_SSL=true`.
+Для проверки HTTPS используется `MODEL_VERIFY_SSL=true`.
 В проект добавлен корневой сертификат НУЦ Минцифры из официальной инструкции:
-https://developers.sber.ru/docs/ru/gigachat/certificates
-В `.env` настроен `GIGACHAT_CA_BUNDLE=certs/russian_trusted_root_ca_pem.crt`.
+https://developers.sber.ru/docs/ru/models/certificates
+В `.env` настроен `MODEL_CA_BUNDLE=certs/russian_trusted_root_ca_pem.crt`.
 Файл находится в `backend/certs/`: этот путь доступен и внутри контейнера.
 Сертификат дополняет стандартные доверенные центры только в клиенте GigaChat.
 Системное хранилище сертификатов изменять не требуется.

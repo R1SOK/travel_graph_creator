@@ -1,7 +1,7 @@
 from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.sql import func
 from presentations.dependencies import SessionDep
@@ -28,3 +28,8 @@ async def save_chat(chat_id: str, chat: ChatSnapshot, session: SessionDep):
     await session.execute(stmt.on_conflict_do_update(index_elements=[TravelChat.id], set_={**values, "updated_at": func.now()}))
     await session.commit()
     return {"id": chat_id}
+
+@router.delete("/{chat_id}", status_code=204)
+async def delete_chat(chat_id: str, session: SessionDep):
+    await session.execute(delete(TravelChat).where(TravelChat.id == chat_id))
+    await session.commit()

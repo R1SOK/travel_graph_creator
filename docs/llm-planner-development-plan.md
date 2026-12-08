@@ -91,7 +91,7 @@ backend/
 │       ├── errors.py
 │       └── semantic_validation.py
 ├── infrastructure/
-│   ├── gigachat/
+│   ├── models/
 │   │   ├── __init__.py
 │   │   ├── client.py
 │   │   ├── prompts.py
@@ -128,7 +128,7 @@ backend/
     │   └── test_graph_routing.py
     └── integration/
         ├── test_travel_chat_stream.py
-        └── test_gigachat_live.py
+        └── test_model_live.py
 ```
 
 Не следует помещать LangGraph-логику в `presentations/`: существующий router уже правильно занимается только HTTP/SSE. Реализация должна добавить `LangGraphTravelStreamService`, удовлетворяющий существующему Protocol, и заменить возвращаемую зависимость в `presentations/dependencies.py`. `MockTravelStreamService` сохраняется для локальной разработки и fallback по feature flag.

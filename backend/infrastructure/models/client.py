@@ -19,8 +19,8 @@ from domain.travel_planner.errors import (
 )
 from domain.travel_planner.models import PlannerTurn
 from services.travel_planner.draft_hydrator import strip_draft_for_llm
-from infrastructure.gigachat.prompts import build_repair_prompt, build_system_prompt
-from infrastructure.gigachat.response_schema import build_planner_response_schema
+from infrastructure.models.prompts import build_repair_prompt, build_system_prompt
+from infrastructure.models.response_schema import build_planner_response_schema
 from settings.settings import Settings
 
 
@@ -32,10 +32,10 @@ class GigaChatPlannerClient:
         self._access_token: str | None = None
         self._access_token_expires_at = 0.0
         self._token_lock = asyncio.Lock()
-        self._verify: ssl.SSLContext | bool = settings.GIGACHAT_VERIFY_SSL
-        if settings.GIGACHAT_CA_BUNDLE:
+        self._verify: ssl.SSLContext | bool = settings.MODEL_VERIFY_SSL
+        if settings.MODEL_CA_BUNDLE:
             self._verify = ssl.create_default_context()
-            self._verify.load_verify_locations(cafile=settings.GIGACHAT_CA_BUNDLE)
+            self._verify.load_verify_locations(cafile=settings.MODEL_CA_BUNDLE)
 
     async def generate_plan(
         self,
@@ -105,10 +105,10 @@ class GigaChatPlannerClient:
     async def _complete(self, messages: list[dict[str, str]]) -> PlannerTurn:
         token = await self._get_access_token()
         payload = {
-            "model": self._settings.GIGACHAT_MODEL,
+            "model": self._settings.MODEL_MODEL,
             "messages": messages,
-            "temperature": self._settings.GIGACHAT_TEMPERATURE,
-            "max_tokens": self._settings.GIGACHAT_MAX_TOKENS,
+            "temperature": self._settings.MODEL_TEMPERATURE,
+            "max_tokens": self._settings.MODEL_MAX_TOKENS,
             "response_format": {
                 "type": "json_schema",
                 "schema": build_planner_response_schema(),
@@ -118,7 +118,7 @@ class GigaChatPlannerClient:
 
         response = await self._request_with_retry(
             "POST",
-            f"{self._settings.GIGACHAT_BASE_URL.rstrip('/')}/chat/completions",
+            f"{self._settings.MODEL_BASE_URL.rstrip('/')}/chat/completions",
             headers={
                 "Accept": "application/json",
                 "Authorization": f"Bearer {token}",
@@ -137,7 +137,7 @@ class GigaChatPlannerClient:
             ) from error
 
     async def _get_access_token(self, *, force_refresh: bool = False) -> str:
-        credentials = self._settings.GIGACHAT_CREDENTIALS
+        credentials = self._settings.MODEL_CREDENTIALS
         if not credentials:
             raise PlannerConfigurationError(
                 "GIGACHAT_CREDENTIALS is not configured"
@@ -164,14 +164,14 @@ class GigaChatPlannerClient:
                 normalized = normalized[6:].strip()
             response = await self._request_with_retry(
                 "POST",
-                self._settings.GIGACHAT_AUTH_URL,
+                self._settings.MODEL_AUTH_URL,
                 headers={
                     "Accept": "application/json",
                     "Authorization": f"Basic {normalized}",
                     "Content-Type": "application/x-www-form-urlencoded",
                     "RqUID": str(uuid4()),
                 },
-                data={"scope": self._settings.GIGACHAT_SCOPE},
+                data={"scope": self._settings.MODEL_SCOPE},
             )
             try:
                 body = response.json()
@@ -194,7 +194,7 @@ class GigaChatPlannerClient:
         refresh_token_on_401: bool = False,
         **kwargs: Any,
     ) -> httpx.Response:
-        attempts = self._settings.GIGACHAT_MAX_RETRIES + 1
+        attempts = self._settings.MODEL_MAX_RETRIES + 1
         if refresh_token_on_401:
             attempts += 1
         refreshed = False
@@ -203,7 +203,7 @@ class GigaChatPlannerClient:
             try:
                 async with httpx.AsyncClient(
                     verify=self._verify,
-                    timeout=self._settings.GIGACHAT_TIMEOUT_SECONDS,
+                    timeout=self._settings.MODEL_TIMEOUT_SECONDS,
                 ) as client:
                     response = await client.request(method, url, **kwargs)
             except httpx.RequestError as error:

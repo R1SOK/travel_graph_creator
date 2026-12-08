@@ -8,7 +8,7 @@ import pytest
 
 from contracts.travel import ChatMessage
 from domain.travel_planner.errors import GigaChatAuthError, PlannerConfigurationError
-from infrastructure.gigachat.client import GigaChatPlannerClient
+from infrastructure.models.client import GigaChatPlannerClient
 from settings.settings import Settings
 
 
@@ -22,7 +22,7 @@ def make_client(monkeypatch, handler, **settings):
     return GigaChatPlannerClient(Settings(
         _env_file=None,
         POSTGRES_DB="test", POSTGRES_USER="test", POSTGRES_PASSWORD="test",
-        GIGACHAT_CREDENTIALS="test-only-key", GIGACHAT_MAX_RETRIES=0,
+        MODEL_CREDENTIALS="test-only-key", MODEL_MAX_RETRIES=0,
         **settings,
     ))
 
@@ -89,7 +89,7 @@ async def test_auth_error_does_not_expose_response_secrets(monkeypatch):
 async def test_missing_key_fails_before_network():
     client = GigaChatPlannerClient(Settings(
         _env_file=None, POSTGRES_DB="test", POSTGRES_USER="test", POSTGRES_PASSWORD="test",
-        GIGACHAT_CREDENTIALS=None,
+        MODEL_CREDENTIALS=None,
     ))
     with pytest.raises(PlannerConfigurationError, match="GIGACHAT_CREDENTIALS"):
         await client.generate_plan(history=[ChatMessage(role="user", content="test")], current_draft=None)

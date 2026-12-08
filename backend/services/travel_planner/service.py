@@ -9,7 +9,7 @@ from loguru import logger
 from contracts.stream import AssistantDeltaData, GraphUpdatedData, StatusData
 from contracts.travel import TravelStreamRequest
 from domain.travel_planner.errors import TravelPlannerError
-from infrastructure.gigachat.client import GigaChatPlannerClient
+from infrastructure.models.client import GigaChatPlannerClient
 from infrastructure.tutu.client import TutuMcpClient
 from infrastructure.aviasales.client import AviasalesMcpClient
 from services.travel_planner.aviasales import TravelProviders

@@ -7,7 +7,7 @@ from langgraph.graph import END, START, StateGraph
 
 from domain.travel_planner.models import PlannerTurn, ValidationIssue
 from domain.travel_planner.semantic_validation import validate_travel_draft_semantics
-from infrastructure.gigachat.client import GigaChatPlannerClient
+from infrastructure.models.client import GigaChatPlannerClient
 from services.travel_planner.draft_hydrator import hydrate_llm_draft, strip_draft_for_llm
 from services.travel_planner.graph_projection import extract_planning_draft
 from services.travel_planner.manual_edits import apply_manual_draft_edits

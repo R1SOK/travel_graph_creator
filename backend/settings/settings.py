@@ -1,4 +1,5 @@
 from typing import Literal
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -8,6 +9,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
+        populate_by_name=True,
     )
 
     # ==== Postgres ====
@@ -26,20 +28,20 @@ class Settings(BaseSettings):
 
     MOCK_STREAM_DELAY_MS: int = 120
 
-    # ==== Direct GigaChat API (server-side credentials only) ====
-    GIGACHAT_CREDENTIALS: str | None = None
-    GIGACHAT_SCOPE: Literal[
+    # ==== Model API (server-side credentials only) ====
+    MODEL_CREDENTIALS: str | None = Field(default=None, validation_alias=AliasChoices("MODEL_CREDENTIALS", "GIGACHAT_CREDENTIALS"))
+    MODEL_SCOPE: Literal[
         "GIGACHAT_API_PERS", "GIGACHAT_API_B2B", "GIGACHAT_API_CORP"
-    ] = "GIGACHAT_API_PERS"
-    GIGACHAT_MODEL: str = "GigaChat-3-Ultra"
-    GIGACHAT_BASE_URL: str = "https://api.giga.chat/v1"
-    GIGACHAT_AUTH_URL: str = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
-    GIGACHAT_VERIFY_SSL: bool = True
-    GIGACHAT_CA_BUNDLE: str | None = None
-    GIGACHAT_TIMEOUT_SECONDS: float = 90.0
-    GIGACHAT_MAX_RETRIES: int = 1
-    GIGACHAT_TEMPERATURE: float = 0.1
-    GIGACHAT_MAX_TOKENS: int = 12_000
+    ] = Field(default="GIGACHAT_API_PERS", validation_alias=AliasChoices("MODEL_SCOPE", "GIGACHAT_SCOPE"))
+    MODEL_MODEL: str = Field(default="GigaChat-3-Ultra", validation_alias=AliasChoices("MODEL_MODEL", "GIGACHAT_MODEL"))
+    MODEL_BASE_URL: str = Field(default="https://api.giga.chat/v1", validation_alias=AliasChoices("MODEL_BASE_URL", "GIGACHAT_BASE_URL"))
+    MODEL_AUTH_URL: str = Field(default="https://ngw.devices.sberbank.ru:9443/api/v2/oauth", validation_alias=AliasChoices("MODEL_AUTH_URL", "GIGACHAT_AUTH_URL"))
+    MODEL_VERIFY_SSL: bool = Field(default=True, validation_alias=AliasChoices("MODEL_VERIFY_SSL", "GIGACHAT_VERIFY_SSL"))
+    MODEL_CA_BUNDLE: str | None = Field(default=None, validation_alias=AliasChoices("MODEL_CA_BUNDLE", "GIGACHAT_CA_BUNDLE"))
+    MODEL_TIMEOUT_SECONDS: float = Field(default=90.0, validation_alias=AliasChoices("MODEL_TIMEOUT_SECONDS", "GIGACHAT_TIMEOUT_SECONDS"))
+    MODEL_MAX_RETRIES: int = Field(default=1, validation_alias=AliasChoices("MODEL_MAX_RETRIES", "GIGACHAT_MAX_RETRIES"))
+    MODEL_TEMPERATURE: float = Field(default=0.1, validation_alias=AliasChoices("MODEL_TEMPERATURE", "GIGACHAT_TEMPERATURE"))
+    MODEL_MAX_TOKENS: int = Field(default=12_000, validation_alias=AliasChoices("MODEL_MAX_TOKENS", "GIGACHAT_MAX_TOKENS"))
 
     TRAVEL_STREAM_USE_MOCKS: bool = False
     TRAVEL_MAX_HISTORY_MESSAGES: int = 12

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from infrastructure.gigachat.prompts import PROMPT_VERSION
+from infrastructure.models.prompts import PROMPT_VERSION
 
 
 def extract_planning_draft(graph: dict[str, Any]) -> dict[str, Any] | None:
