@@ -103,9 +103,12 @@ class GigaChatPlannerClient:
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"))[:50_000]
 
     async def _complete(self, messages: list[dict[str, str]]) -> PlannerTurn:
-        token = await self._get_access_token()
+        threeai = self._settings.MODEL_PROVIDER == "threeai"
+        token = self._settings.THREEAI_API_KEY if threeai else await self._get_access_token()
+        if not token:
+            raise PlannerConfigurationError("THREEAI_API_KEY is not configured")
         payload = {
-            "model": self._settings.MODEL_MODEL,
+            "model": self._settings.THREEAI_MODEL if threeai else self._settings.MODEL_MODEL,
             "messages": messages,
             "temperature": self._settings.MODEL_TEMPERATURE,
             "max_tokens": self._settings.MODEL_MAX_TOKENS,
@@ -116,16 +119,21 @@ class GigaChatPlannerClient:
             },
         }
 
+        if threeai:
+            payload["response_format"] = {"type": "json_object"}
+            payload["messages"] = [dict(message) for message in messages]
+            payload["messages"][0]["content"] += "\n\nJSON Schema полного ответа (поля tripIntent, nodes и stages находятся внутри draft):\n" + json.dumps(build_planner_response_schema(), ensure_ascii=False, separators=(",", ":"))
+        base_url = "https://api.3ai.codes/v1" if threeai else self._settings.MODEL_BASE_URL.rstrip("/")
         response = await self._request_with_retry(
             "POST",
-            f"{self._settings.MODEL_BASE_URL.rstrip('/')}/chat/completions",
+            f"{base_url}/chat/completions",
             headers={
                 "Accept": "application/json",
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json",
             },
             json=payload,
-            refresh_token_on_401=True,
+            refresh_token_on_401=not threeai,
         )
         try:
             content = response.json()["choices"][0]["message"]["content"]

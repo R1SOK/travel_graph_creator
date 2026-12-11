@@ -5,13 +5,13 @@ export function curatedOffers(graph: BackendTravelGraph, stageId: string): { vis
   const rejected = new Set((graph.extensions?.rejectedTransportOptions ?? []).filter(x => x.stageId === stageId).map(x => `${x.edgeId}:${x.optionId}`));
   const all = graph.edges.filter(edge => edge.stageId === stageId && edge.availability !== 'unavailable').flatMap(edge => edge.options.map(option => ({ edge, option }))).filter(x => !rejected.has(`${x.edge.id}:${x.option.id}`));
   const key = (x: Offer) => `${x.edge.id}:${x.option.id}`;
-  const price = (x: Offer) => Number.isFinite(x.option.price?.amount) ? x.option.price.amount : Infinity;
+  const price = (x: Offer) => x.option.price && x.option.price.amount > 0 && Number.isFinite(x.option.price.amount) ? x.option.price.amount : Infinity;
   const duration = (x: Offer) => x.option.durationMin > 0 ? x.option.durationMin : Infinity;
   const by = (items: Offer[], fn: (x: Offer) => number) => [...items].sort((a, b) => fn(a) - fn(b) || a.option.rank - b.option.rank)[0];
   const direct = all.filter(x => x.edge.mode === 'avia' && x.option.extensions?.segmentDetailsAvailable !== false && x.option.segments?.length === 1);
   const minPrice = Math.min(...all.map(price)); const minDuration = Math.min(...all.map(duration));
   const candidates: [string, Offer | undefined][] = [
-    ['Самый дешёвый', by(all, price)], ['Самый быстрый', by(all, duration)], ['Прямой', by(direct, price)],
+    ['Самый дешёвый', by(all.filter(x => Number.isFinite(price(x))), price)], ['Самый быстрый', by(all, duration)], ['Прямой', by(direct, price)],
     ['Удобный', by(all.filter(x => Number.isFinite(price(x)) && Number.isFinite(duration(x))), x => price(x) / (minPrice || 1) + duration(x) / (minDuration || 1))],
   ];
   const labels: Record<string, string[]> = {}; const chosen = new Map<string, Offer>();

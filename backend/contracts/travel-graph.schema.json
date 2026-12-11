@@ -137,7 +137,7 @@
       "properties": {
         "roomName": { "type": ["string", "null"] },
         "roomSizeSqm": { "type": ["number", "null"], "minimum": 0 },
-        "price": { "$ref": "#/$defs/money" },
+        "price": { "oneOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }] },
         "mealName": { "type": ["string", "null"] },
         "breakfastIncluded": { "type": ["boolean", "null"] },
         "freeCancellation": { "type": ["boolean", "null"] },
@@ -427,7 +427,7 @@
         "rank": { "type": "integer", "minimum": 1 },
         "providerOfferId": { "type": ["string", "null"] },
         "bookability": { "type": "string", "enum": ["single_checkout", "separate_checkouts", "search_only", "not_bookable", "unknown"] },
-        "price": { "$ref": "#/$defs/money" },
+        "price": { "oneOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }] },
         "durationMin": { "type": "integer", "minimum": 0 },
         "departureAt": { "$ref": "#/$defs/dateTime" },
         "arrivalAt": { "$ref": "#/$defs/dateTime" },

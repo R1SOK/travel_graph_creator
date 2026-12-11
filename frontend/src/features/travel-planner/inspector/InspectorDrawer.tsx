@@ -2,6 +2,7 @@ import { ArrowRight, BedDouble, Building2, Check, ExternalLink, Map, MapPin, Pla
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import styled from 'styled-components';
 
+import { tutuUrl } from '@/domain/travel-graph/checkout';
 import { formatAirportTime, formatMinutes } from '@/domain/travel-graph/flightConnections';
 
 import { DecisionActions } from '@/features/travel-planner/graph/DecisionActions';
@@ -139,17 +140,18 @@ export function InspectorDrawer({ node, transport, onClose, onDecision, onHotelD
           {node.price && <DetailRow><span>Стоимость</span><strong>{node.price}</strong></DetailRow>}
           {!node.detail && !node.duration && !node.price && <EmptyDetails>Дополнительные данные для этой точки пока не загружены.</EmptyDetails>}
         </Details>
-        {node.kind === 'city' && node.nodeId && <HotelSection>
+        {(node.kind === 'city' || node.kind === 'origin') && node.nodeId && <HotelSection>
           <div className="hotel-heading"><div><h3>Проживание</h3><span>{hotels.length ? `Вариантов: ${hotels.length}` : 'Выберите жильё для этого города'}</span></div></div>
           {!hotels.length && <HotelSearchButton type="button" disabled={hotelSearching} onClick={() => onHotelSearch?.(node.nodeId!)}>{hotelSearching ? 'Ищем жильё…' : 'Подобрать проживание'}</HotelSearchButton>}
           {hotels.map(hotel => {
             const price = hotel.summary.bestOffer?.price ?? hotel.summary.bestOffer?.total;
             const selected = hotel.id === selectedHotelId;
+            const hotelUrl = tutuUrl(hotel.booking?.primaryUrl) || tutuUrl(hotel.booking?.fallbackUrl);
             return <HotelOffer key={hotel.id}>
               {hotel.photos?.[0] && <img src={hotel.photos[0]} alt="" loading="lazy" />}
               <div><strong>{hotel.name}</strong><p>{[hotel.stars ? `${hotel.stars} ★` : '', hotel.rating?.value ? `Рейтинг ${hotel.rating.value}` : '', hotel.address].filter(Boolean).join(' · ')}</p>
-                {price && <b>{new Intl.NumberFormat('ru-RU').format(price.amount)} {price.currency === 'RUB' ? '₽' : price.currency} <small>за {hotel.stay.nights} ноч.</small></b>}
-                <div className="hotel-actions"><button type="button" aria-pressed={selected} disabled={hotelSearching} onClick={() => onHotelDecision?.({ cityNodeId: node.nodeId!, hotelNodeId: hotel.id }, !selected)}>{selected ? 'Подтверждён' : 'Подтвердить'}</button>{(hotel.booking?.primaryUrl || hotel.booking?.fallbackUrl) && <a href={hotel.booking?.primaryUrl || hotel.booking?.fallbackUrl || undefined} target="_blank" rel="noopener noreferrer">На Tutu ↗</a>}</div>
+                {price && price.amount > 0 && <b>{new Intl.NumberFormat('ru-RU').format(price.amount)} {price.currency === 'RUB' ? '₽' : price.currency} <small>за {hotel.stay.nights} ноч.</small></b>}
+                <div className="hotel-actions"><button type="button" aria-pressed={selected} disabled={hotelSearching} onClick={() => onHotelDecision?.({ cityNodeId: node.nodeId!, hotelNodeId: hotel.id }, !selected)}>{selected ? 'Подтверждён' : 'Подтвердить'}</button>{hotelUrl && <a href={hotelUrl} target="_blank" rel="noopener noreferrer">На Tutu ↗</a>}</div>
               </div>
             </HotelOffer>;
           })}
@@ -172,7 +174,7 @@ export function InspectorDrawer({ node, transport, onClose, onDecision, onHotelD
             const departure = displayTime(option.departureAt);
             const arrival = displayTime(option.arrivalAt);
             return <OfferCard key={option.id} tabIndex={option.choice ? 0 : undefined} onMouseEnter={() => onHighlightChange?.(option.choice)} onMouseLeave={() => onHighlightChange?.()} onFocus={() => onHighlightChange?.(option.choice)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) onHighlightChange?.(); }}>
-            <OfferTop><div><OfferCarrier>{option.label}</OfferCarrier><OfferStatus $status={option.status ?? 'candidate'}>{offerStatusLabels[option.status ?? 'candidate']}</OfferStatus></div><OfferPrice><strong>{option.price || 'Цена уточняется'}</strong><span>за весь маршрут</span></OfferPrice></OfferTop>
+            <OfferTop><div><OfferCarrier>{option.label}</OfferCarrier><OfferStatus $status={option.status ?? 'candidate'}>{offerStatusLabels[option.status ?? 'candidate']}</OfferStatus></div><OfferPrice><strong>{option.price || 'Цена уточняется'}</strong><span>по данным поиска</span></OfferPrice></OfferTop>
             <OfferSchedule>
               <div><small>Отправление</small><strong>{departure.time}</strong>{departure.date && <span>{departure.date}</span>}</div>
               <JourneyLength><span>{option.duration || 'В пути'}</span><div><i /><ArrowRight size={14} aria-hidden="true" /></div></JourneyLength>

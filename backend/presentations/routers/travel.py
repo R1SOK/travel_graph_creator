@@ -30,6 +30,40 @@ class EnrichRequest(BaseModel):
     hotel_page: int = Field(default=1, ge=1, le=100)
 
 
+class CheckoutRequest(BaseModel):
+    checkout_ref: dict[str, Any] = Field(min_length=1, max_length=80)
+
+
+@router.post("/checkout-link")
+async def checkout_link(payload: CheckoutRequest) -> dict[str, Any]:
+    from infrastructure.tutu.client import TutuMcpError
+    from services.travel_planner.checkout import build_checkout_link
+    from services.travel_planner.service import tutu_mcp_client
+    from settings.settings import settings
+
+    if not settings.TUTU_MCP_ENABLED:
+        raise HTTPException(status_code=503, detail="Переходы на Туту отключены")
+    try:
+        return await build_checkout_link(tutu_mcp_client, payload.checkout_ref)
+    except (TutuMcpError, ValueError, TypeError):
+        raise HTTPException(status_code=502, detail="Не удалось получить ссылку Туту") from None
+
+
+class CheckoutEvent(BaseModel):
+    event: Literal["open", "ready", "redirect", "return", "edit", "mark", "unmark", "skip"]
+    product: Literal["hotel", "transport"] | None = None
+    destination: Literal["offer", "hotel", "search", "schedule", "seats"] | None = None
+    selected: int | None = Field(default=None, ge=0)
+    direct: int | None = Field(default=None, ge=0)
+    search_only: int | None = Field(default=None, ge=0)
+    unavailable: int | None = Field(default=None, ge=0)
+
+
+@router.post("/checkout-events", status_code=204)
+async def checkout_event(payload: CheckoutEvent) -> None:
+    logger.info("checkout {}", payload.model_dump(exclude_none=True))
+
+
 @router.post("/enrich")
 async def enrich_graph(payload: EnrichRequest) -> dict[str, Any]:
     from services.travel_planner.service import travel_providers

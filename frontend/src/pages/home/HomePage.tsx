@@ -2,6 +2,10 @@ import { Check, ChevronRight, History, Map, MessageCircle, Plane, Plus, Search, 
 import { Dialog, Popover } from 'radix-ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
+import { useSearchParams } from 'react-router-dom';
+import { Checkout } from '@/features/travel-planner/checkout/Checkout';
+import { checkoutKey } from '@/features/travel-planner/checkout/useCheckout';
+import type { CheckoutItem } from '@/domain/travel-graph/checkout';
 
 import { hasRenderableRoute, isBackendTravelGraph, type BackendHotelNode, type BackendTravelGraph } from '@/domain/travel-graph/backendGraph';
 import { applyTransportDecision, refreshTransportData, type TransportChoice, type TransportDecision } from '@/domain/travel-graph/transportDecisions';
@@ -60,7 +64,17 @@ export function HomePage() {
   const cityAnchor = useRef<{ getBoundingClientRect: () => DOMRect } | null>(null);
   const lastSearch = useRef<{ kind: 'transport' | 'hotels'; cityId?: string; hotelPage?: number }>({ kind: 'transport' });
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const initialCheckout = useRef(params.get('checkout'));
+  const checkoutOpen = params.get('checkout') === activeId;
+  const checkoutButton = useRef<HTMLButtonElement>(null);
+  const closeCheckout = () => {
+    const next = new URLSearchParams(params);
+    next.delete('checkout');
+    setParams(next, { replace: true });
+    setMobileView('route');
+    checkoutButton.current?.focus();
+  };
   const [historyQuery, setHistoryQuery] = useState('');
   const [animateEntry, setAnimateEntry] = useState(false);
   const [mobileView, setMobileView] = useState<'chat' | 'route'>('chat');
@@ -88,7 +102,8 @@ export function HomePage() {
         for (const chat of local) await apiClient.put(`/v1/chats/${encodeURIComponent(chat.id)}`, { title: chat.title, messages: chat.messages.filter(message => message.content), graph: chat.graph ?? null });
         const all = [...data, ...local];
         if (cancelled) return;
-        const first = all[0] ?? newChat();
+        const first = all.find(chat => chat.id === initialCheckout.current) ?? all[0] ?? newChat();
+        if (first.id === initialCheckout.current) setMobileView('route');
         setChats(all.length ? all : [first]); setActiveId(first.id); setMessages(first.messages);
         graphRef.current = first.graph; setTravelGraph(first.graph); setHistoryReady(true);
       } catch {
@@ -133,6 +148,7 @@ export function HomePage() {
     try {
       await saveQueue.current.catch(() => {});
       await apiClient.delete(`/v1/chats/${encodeURIComponent(chat.id)}`);
+      localStorage.removeItem(checkoutKey(chat.id));
       localStorage.setItem(storageKey, JSON.stringify(loadChats().filter(item => item.id !== chat.id)));
       const remaining = chats.filter(item => item.id !== chat.id);
       const next = remaining[0] ?? newChat();
@@ -287,19 +303,40 @@ export function HomePage() {
     ? [dateLabel, travellerCount ? `${travellerCount} чел.` : undefined].filter(Boolean).join(' · ')
     : 'Опишите поездку в чате — маршрут появится здесь';
   const aviasales = Object.entries(travelGraph?.extensions?.aviasalesPrices ?? {});
-  const checkoutTransport = travelGraph?.selections.transport.map(choice => {
-    const stage = travelGraph.stages.find(item => item.id === choice.stageId);
-    const option = travelGraph.edges.find(edge => edge.id === choice.edgeId && edge.stageId === choice.stageId)?.options.find(item => item.id === choice.optionId);
-    return { id: `transport:${choice.stageId}`, label: stage?.label || 'Этап поездки', url: option?.booking?.primaryUrl || option?.booking?.fallbackUrl };
-  }) ?? [];
-  const checkoutHotels = travelGraph?.selections.hotels.map(choice => {
-    const hotel = travelGraph.nodes.find((node): node is BackendHotelNode => node.type === 'hotel' && node.id === choice.hotelNodeId && node.parentCityId === choice.cityNodeId);
-    return { id: `hotel:${choice.hotelNodeId}`, label: hotel ? `Проживание: ${hotel.name}` : 'Проживание', url: hotel?.booking?.primaryUrl || hotel?.booking?.fallbackUrl };
-  }) ?? [];
-  const checkoutItems = [...checkoutTransport, ...checkoutHotels];
   const visibleGraph = useMemo(() => travelGraph ? visibleTripGraph(travelGraph) : undefined, [travelGraph]);
   const handleNodeSelect = useCallback((node: TravelNodeData) => { setSelectedNode(node); setSelectedTransport(undefined); setHighlightedChoice(undefined); setPinnedPreview(undefined); }, []);
   const handleEdgeSelect = useCallback((transport: TransportEdgeData) => { setSelectedTransport(transport); setSelectedNode(undefined); setHighlightedChoice(undefined); setPinnedPreview(undefined); }, []);
+  function editCheckoutItem(item: CheckoutItem) {
+    if (!travelGraph) return;
+    closeCheckout();
+    setSelectedNode(undefined);
+    setSelectedTransport(undefined);
+    setPinnedPreview(undefined);
+    setHighlightedChoice(undefined);
+    const projection = projectBackendGraph(travelGraph);
+    if (item.type === 'hotel') {
+      const node = projection.nodes.find(n => n.id === item.target);
+      if (item.problem && item.selected) handleHotelSearch(item.target);
+      else if (node) handleNodeSelect(node.data);
+      return;
+    }
+    const edge = projection.edges.find(e => e.data?.choice?.stageId === item.target);
+    if (edge?.data && !(item.problem && item.selected)) {
+      handleEdgeSelect(edge.data);
+      return;
+    }
+    // A vanished choice must not keep the progressive search on a later stage.
+    const next = { ...travelGraph, selections: { ...travelGraph.selections,
+      transport: travelGraph.selections.transport.filter(t => t.stageId !== item.target) } };
+    if (item.selected) setGraph(next);
+    const stage = orderedStages(next)[tripProgress(next).nextIndex];
+    if (stage?.id !== item.target) setSearchNotice('Сначала выберите билет на предыдущем этапе.');
+    else if (!stage.departureDate) {
+      setMobileView('chat');
+      setMessages(current => [...current, { id: 'checkout-date-' + Date.now(), role: 'assistant',
+        content: '[ВОПРОС] Когда вы планируете отправиться по маршруту «' + item.title + '»?' }]);
+    } else void search(next, 'transport');
+  }
   const selectedInInspectorStage = visibleGraph?.selections.transport.find(choice => choice.stageId === selectedTransport?.choice?.stageId && choice.edgeId === selectedTransport.choice.edgeId);
   const inspectedChoice = selectedInInspectorStage ?? selectedTransport?.choice;
   const currentTransport = selectedTransport?.choice && visibleGraph
@@ -311,7 +348,7 @@ export function HomePage() {
   const currentNode = selectedNode?.nodeId && visibleGraph
     ? projectBackendGraph(visibleGraph).nodes.find(node => node.id === selectedNode.nodeId)?.data
     : undefined;
-  const inspectedCityId = (currentNode ?? selectedNode)?.kind === 'city' ? (currentNode ?? selectedNode)?.nodeId : undefined;
+  const inspectedCityId = ['city', 'origin'].includes((currentNode ?? selectedNode)?.kind ?? '') ? (currentNode ?? selectedNode)?.nodeId : undefined;
   const cityHotels = travelGraph?.nodes.filter((node): node is BackendHotelNode => node.type === 'hotel' && node.parentCityId === inspectedCityId) ?? [];
   const hotelPage = inspectedCityId ? travelGraph?.extensions?.hotelSearchPages?.[inspectedCityId] : undefined;
   const activeChat = chats.find(chat => chat.id === activeId);
@@ -439,7 +476,11 @@ export function HomePage() {
           <span>{dateLabel || 'Даты не указаны'}{travellerCount ? ` · ${travellerCount} чел.` : ''}</span><i />
           <span>{cityCount} городов</span><i />
           <b>Выбрано {new Set(travelGraph.selections.transport.map(selection => selection.stageId)).size} из {travelGraph.stages.length} этапов</b>
-          {tripProgress(travelGraph).complete && <button onClick={() => setCheckoutOpen(true)}>Перейти к оформлению</button>}
+          {(travelGraph.stages.length > 0 || travelGraph.nodes.some(n => n.type === 'hotel')) && <button ref={checkoutButton} onClick={() => {
+            const next = new URLSearchParams(params);
+            next.set('checkout', activeId);
+            setParams(next);
+          }}>Перейти к оформлению</button>}
           {searching && <span role="status">Ищем варианты…</span>}
           {travelGraph.meta?.warnings?.some(warning => warning.code === 'aviasales_provider_unavailable') && <span role="status">Aviasales временно недоступен</span>}
           {!searching && searchNotice && <span role="status">{searchNotice}</span>}
@@ -450,10 +491,9 @@ export function HomePage() {
           {!searching && !streaming && nextStage && travelGraph.edges.some(edge => edge.stageId === nextStage.id && edge.options.length > 0) && <button onClick={() => void search(travelGraph, 'transport')}>Обновить варианты</button>}
           {!searching && !streaming && nextStage && !travelGraph.edges.some(edge => edge.stageId === nextStage.id) && (nextStage.departureDate ? <button onClick={() => void search(travelGraph, 'transport')}>Искать следующий этап</button> : <><span role="status">Для поиска нужна дата отправления</span><button onClick={() => { setMobileView('chat'); setMessages(current => [...current, { id: `date-clarification-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`, role: 'assistant', content: 'Чтобы найти билеты, нужна дата.\n[ВОПРОС] Когда вы планируете отправиться?' }]); }}>Указать дату</button></>)}
         </TripBar>}
-        <Dialog.Root open={checkoutOpen} onOpenChange={setCheckoutOpen}><Dialog.Portal><HistoryOverlay /><HistoryDialog>
-          <HistoryDialogHeader><div><Dialog.Title>Оформление поездки</Dialog.Title><Dialog.Description>Выбранные билеты и проживание оформляются на Tutu по отдельным ссылкам. Цена и наличие уточняются при оформлении.</Dialog.Description></div><Dialog.Close asChild><button className="close" aria-label="Закрыть"><X size={20} /></button></Dialog.Close></HistoryDialogHeader>
-          <CheckoutList>{checkoutItems.map(item => <li key={item.id}><strong>{item.label}</strong>{item.url ? <a href={item.url} target="_blank" rel="noopener noreferrer">Оформить на Tutu ↗</a> : <span>Ссылка на оформление недоступна</span>}</li>)}</CheckoutList>
-        </HistoryDialog></Dialog.Portal></Dialog.Root>
+        {checkoutOpen && travelGraph && <Checkout key={activeId} chat={activeId} graph={travelGraph}
+          title={title} people={travellerCount} busy={searching || streaming} onClose={closeCheckout} onEdit={editCheckoutItem}
+          onReplace={choice => setGraph(applyTransportDecision(travelGraph, choice, 'confirm'))} />}
       </Workspace>
     </AppShell>
   );
@@ -541,7 +581,6 @@ const HistorySearch = styled.label`
   input { width: 100%; min-width: 0; border: 0; outline: 0; color: #27354a; background: transparent; font: inherit; font-size: 13px; }
 `;
 const HistoryList = styled.div`min-height: 100px; overflow-y: auto; padding: 0 16px 12px;`;
-const CheckoutList = styled.ul`overflow-y: auto; padding: 0 24px 24px; li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; border-top: 1px solid #edf1f6; font-size: 13px; } a { color: #0756c9; font-weight: 700; } span { color: #718096; }`;
 const HistoryItem = styled.button<{ $active: boolean }>`
   display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; border: 1px solid ${({ $active }) => $active ? '#cce0ff' : 'transparent'}; border-radius: 12px; background: ${({ $active }) => $active ? '#f2f7ff' : '#fff'}; text-align: left; cursor: pointer;
   &:hover { background: #f4f8fe; }

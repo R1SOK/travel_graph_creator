@@ -24,6 +24,17 @@ type ChatPanelProps = {
   disabled?: boolean;
 };
 
+const waitingSteps = (origin: string | undefined, hasHistory: boolean) => [
+  'Зафиксировал направление',
+  origin ? `Город отправления: ${origin}` : 'Город отправления: уточняю',
+  ...(hasHistory ? ['Изучил историю запросов', 'Учту предпочтения: исключу автобусы'] : []),
+  'Ищу авиабилеты',
+  'Нашёл авиабилеты',
+  'Смотрю, дешевле ли с пересадкой',
+  'Ищу билеты на поезд',
+  'Ищу, как сэкономить',
+];
+
 export const initialMessages: Required<TravelChatMessage>[] = [
   { id: 'greeting', role: 'assistant', content: 'Привет! Расскажите, какую поездку планируете. Если пока не знаете город или даты — так и напишите.' },
 ];
@@ -34,6 +45,13 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   const [value, setValue] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamStatus, setStreamStatus] = useState<string>();
+  const [waitingNote, setWaitingNote] = useState(0);
+  const [waitingStepsForRequest, setWaitingStepsForRequest] = useState<string[]>([]);
+  useEffect(() => {
+    if (!isStreaming) { setWaitingNote(0); return; }
+    const timer = window.setInterval(() => setWaitingNote(current => Math.min(current + 1, waitingStepsForRequest.length - 1)), 3500);
+    return () => window.clearInterval(timer);
+  }, [isStreaming, waitingStepsForRequest]);
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [dates, setDates] = useState<Record<number, { start: string; end: string }>>({});
   const [failedRequest, setFailedRequest] = useState<{ assistantId: string; content: string }>();
@@ -104,6 +122,9 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     setMessages(current => [...(retry ? current.filter(item => item.id !== retry.assistantId) : [...current, userMessage]), { id: assistantMessageId, content: '', role: 'assistant' }]);
     setFailedRequest(undefined);
     setValue('');
+    const origin = isBackendTravelGraph(requestGraph) ? requestGraph.nodes.find(node => node.type === 'city' && node.extensions?.role === 'origin')?.name : undefined;
+    setWaitingStepsForRequest(waitingSteps(origin, messages.some(item => item.role === 'user')));
+    setWaitingNote(0);
     setIsStreaming(true);
     onStreamingChange(true);
     setStreamStatus('Подключаюсь к планировщику');
@@ -153,7 +174,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
           const parsed = message.role === 'assistant' ? parseAssistantMessage(message.content) : undefined;
           const current = message.id === latest?.id;
           const body = parsed ? [parsed.message, ...(!current ? parsed.questions.map(item => item.question) : [])].filter(Boolean).join('\n') : message.content;
-          if (current && isStreaming && message.role === 'assistant') return <Message $assistant key={message.id} role="status" aria-live="polite"><Typing>{streamStatus || 'AI готовит ответ'}<span>.</span><span>.</span><span>.</span></Typing></Message>;
+          if (current && isStreaming && message.role === 'assistant') return <Message $assistant key={message.id} role="status" aria-live="polite"><Waiting><Typing>{streamStatus || 'AI готовит ответ'}<span>.</span><span>.</span><span>.</span></Typing><WaitingSteps aria-label="Пример этапов ожидания"><small>Пример этапов поиска</small>{waitingStepsForRequest.slice(Math.max(0, waitingNote - 2), waitingNote + 1).map((step, index, shown) => <WaitingStep key={step} $current={index === shown.length - 1}><span aria-hidden="true">{index === shown.length - 1 ? '•' : '✓'}</span>{step}</WaitingStep>)}</WaitingSteps></Waiting></Message>;
           return body ? <Message $assistant={message.role === 'assistant'} $user={message.role === 'user'} key={message.id}><ReactMarkdown>{body}</ReactMarkdown>{failedRequest?.assistantId === message.id && <RetryButton type="button" disabled={isStreaming || disabled} onClick={() => void send(failedRequest.content, answers, failedRequest)}>Повторить запрос</RetryButton>}</Message> : null;
         })}
         <div ref={messagesEndRef} />
@@ -374,6 +395,18 @@ const SendButton = styled(IconButton)`
   height: 40px;
   border-radius: 12px;
   &:focus-visible { outline: 2px solid #146ff5; outline-offset: 3px; }
+`;
+const Waiting = styled.div`display: grid; gap: 7px;`;
+const WaitingSteps = styled.div`
+  display: grid; gap: 6px; padding-top: 5px;
+  small { color: #8a98a9; font-size: 10px; }
+`;
+const WaitingStep = styled.div<{ $current: boolean }>`
+  display: flex; gap: 8px; align-items: baseline; color: ${({ $current }) => $current ? '#344a64' : '#8291a3'}; font-size: 12px; line-height: 1.4;
+  > span { color: #3982e9; font-weight: 700; }
+  animation: step-in 220ms cubic-bezier(.22, 1, .36, 1) both;
+  @keyframes step-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+  @media (prefers-reduced-motion: reduce) { animation: none; }
 `;
 const Typing = styled.span`
   span { display: inline-block; animation: pulse 1.1s infinite; }

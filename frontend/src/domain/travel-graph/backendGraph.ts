@@ -19,6 +19,14 @@ export type BackendCityNode = {
   };
 };
 
+export type Booking = {
+  kind?: string | null;
+  primaryUrl?: string | null;
+  fallbackUrl?: string | null;
+  note?: string | null;
+};
+type ProviderRefs = { checkoutRef?: Record<string, unknown> | null; tutuOfferId?: string | null };
+
 export type BackendHotelNode = {
   id: string;
   type: 'hotel';
@@ -28,11 +36,12 @@ export type BackendHotelNode = {
   rating?: { value?: number | null; reviewCount?: number | null; label?: string | null };
   address?: string | null;
   photos?: string[];
-  stay: { checkIn: string; checkOut: string; nights: number; adults: number };
+  stay: { checkIn: string; checkOut: string; nights: number; adults: number; childrenAges?: number[] };
   summary: {
-    bestOffer?: { price?: Money; total?: Money; [key: string]: unknown } | null;
+    bestOffer?: { price?: Money | null; total?: Money; [key: string]: unknown } | null;
   };
-  booking?: { kind?: string | null; primaryUrl?: string | null; fallbackUrl?: string | null; note?: string | null };
+  booking?: Booking;
+  providerRefs?: ProviderRefs;
 };
 
 export type BackendGraphNode = BackendCityNode | BackendHotelNode;
@@ -64,14 +73,17 @@ export type BackendFlightSegment = {
 export type BackendTransportOption = {
   id: string;
   rank: number;
-  price: Money;
+  price: Money | null;
+  bookability?: string;
+  providerOfferId?: string | null;
   durationMin: number;
   departureAt: string;
   arrivalAt: string;
   carriers?: string[];
   segments?: BackendFlightSegment[];
-  extensions?: { segmentDetailsAvailable?: boolean; selfTransfer?: boolean; selfTransferNote?: string | null };
-  booking?: { kind?: string | null; primaryUrl?: string | null; fallbackUrl?: string | null; note?: string | null };
+  extensions?: { partyPriceFrom?: Money | null; segmentDetailsAvailable?: boolean; selfTransfer?: boolean; selfTransferNote?: string | null };
+  booking?: Booking;
+  providerRefs?: ProviderRefs;
 };
 
 export type BackendTransportEdge = {
@@ -83,6 +95,7 @@ export type BackendTransportEdge = {
   mode: string;
   availability: 'available' | 'unavailable' | 'partial' | 'unknown';
   options: BackendTransportOption[];
+  searchContext?: { adults?: number; children?: number; infants?: number; departureDate?: string };
   sourceMeta?: { partial?: boolean; hasMore?: boolean; [key: string]: unknown };
 };
 

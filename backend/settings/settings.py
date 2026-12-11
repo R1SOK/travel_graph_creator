@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     MOCK_STREAM_DELAY_MS: int = 120
 
     # ==== Model API (server-side credentials only) ====
+    MODEL_PROVIDER: Literal["gigachat", "threeai"] = "gigachat"
+    THREEAI_API_KEY: str | None = None
+    THREEAI_MODEL: str = "gpt-6.1-terra"
     MODEL_CREDENTIALS: str | None = Field(default=None, validation_alias=AliasChoices("MODEL_CREDENTIALS", "GIGACHAT_CREDENTIALS"))
     MODEL_SCOPE: Literal[
         "GIGACHAT_API_PERS", "GIGACHAT_API_B2B", "GIGACHAT_API_CORP"

@@ -1,3 +1,4 @@
+import { tutuUrl } from './checkout';
 import { sameTransportChoice, transportStatus, type TransportChoice } from './transportDecisions';
 import { curatedOffers } from './offerSelection';
 import { manualEdits } from './manualEdits';
@@ -18,10 +19,10 @@ const modeLabels: Record<string, string> = {
   ferry: 'паром', car: 'автомобиль', local_transfer: 'трансфер', other: 'переезд',
 };
 
-function formatMoney(money?: Money): string | undefined {
-  if (!money || !Number.isFinite(money.amount)) return undefined;
+function formatMoney(money?: Money | null): string | undefined {
+  if (!money || money.amount <= 0 || !Number.isFinite(money.amount)) return undefined;
   const formatted = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(money.amount);
-  return `${money.basis === 'from' ? 'от ' : ''}${formatted} ${money.currency === 'RUB' ? '₽' : money.currency}`;
+  return `${money.basis === 'from' ? 'от ' : ''}${formatted} ${money.currency === 'RUB' ? '₽' : money.currency}${money.basis === 'per_person' ? ' за место' : ''}`;
 }
 
 function formatDuration(minutes?: number): string | undefined {
@@ -71,7 +72,7 @@ function toNodeData(node: BackendGraphNode, selectedHotelIds: Set<string>, confi
       kind: 'hotel',
       status: selectedHotelIds.has(node.id) ? 'selected' : 'candidate',
       imageUrl: nodeImage(node),
-      bookingUrl: node.booking?.primaryUrl || node.booking?.fallbackUrl || undefined,
+      bookingUrl: tutuUrl(node.booking?.primaryUrl) || tutuUrl(node.booking?.fallbackUrl),
     };
   }
   return {
@@ -231,8 +232,8 @@ export function projectBackendGraph(graph: BackendTravelGraph, exitingStageId?: 
             arrivalAt: item.arrivalAt,
             from: item.segments?.[0]?.from.label,
             to: item.segments ? item.segments[item.segments.length - 1]?.to.label : undefined,
-            bookingUrl: item.booking?.primaryUrl || undefined,
-            fallbackUrl: item.booking?.fallbackUrl || undefined,
+            bookingUrl: tutuUrl(item.booking?.primaryUrl),
+            fallbackUrl: tutuUrl(item.booking?.fallbackUrl),
             segments: edge.mode === 'avia' && item.extensions?.segmentDetailsAvailable !== false ? item.segments : undefined,
             connections: edge.mode === 'avia' ? flightConnections(item.segments) : undefined,
             connectionSummary: edge.mode === 'avia' ? flightSummary(item) : undefined,

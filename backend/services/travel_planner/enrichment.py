@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 from copy import deepcopy
 from datetime import datetime
@@ -232,7 +233,7 @@ class TutuGraphEnricher:
             meta = next_payload.get("meta") if isinstance(next_payload.get("meta"), dict) else {}
             last_page = next_page
         options = [
-            _transport_option(offer, rank)
+            _transport_option(offer, rank, mode)
             for rank, offer in enumerate(offers, start=1)
             if isinstance(offer, dict)
         ]
@@ -320,7 +321,7 @@ class TutuGraphEnricher:
         return result, has_more
 
 
-def _transport_option(offer: dict[str, Any], rank: int) -> dict[str, Any]:
+def _transport_option(offer: dict[str, Any], rank: int, mode: str = "") -> dict[str, Any]:
     segments: list[dict[str, Any]] = []
     raw_segment_count = 0
     for leg in offer.get("legs") or []:
@@ -357,7 +358,7 @@ def _transport_option(offer: dict[str, Any], rank: int) -> dict[str, Any]:
         "rank": rank,
         "providerOfferId": str(offer.get("offer_id")) if offer.get("offer_id") else None,
         "bookability": "single_checkout" if checkout_url else "search_only",
-        "price": _money(offer.get("price"), basis="search_total"),
+        "price": _money(offer.get("price"), basis="per_person" if mode in {"railway", "etrain"} else "search_total"),
         "durationMin": _elapsed_minutes(offer),
         "departureAt": offer["departure_at"],
         "arrivalAt": offer["arrival_at"],
@@ -379,6 +380,8 @@ def _transport_option(offer: dict[str, Any], rank: int) -> dict[str, Any]:
             "detailsRef": deepcopy(offer.get("details_ref")),
         },
     }
+    if mode == "railway" and offer.get("price_party"):
+        option["extensions"]["partyPriceFrom"] = _money(offer["price_party"], basis="from")
     review = _rating(offer.get("review_summary"))
     if review:
         option["review"] = review
@@ -453,11 +456,19 @@ def _hotel_node(
     return result
 
 
-def _money(value: Any, *, basis: str) -> dict[str, Any]:
-    value = value if isinstance(value, dict) else {}
+def _money(value: Any, *, basis: str) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    currency = str(value.get("currency") or "").upper()
+    try:
+        amount = float(value.get("amount"))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(amount) or amount < 0 or not re.fullmatch("[A-Z]{3}", currency):
+        return None
     return {
-        "amount": max(float(value.get("amount") or 0), 0),
-        "currency": str(value.get("currency") or "RUB")[:3].upper(),
+        "amount": amount,
+        "currency": currency,
         "basis": basis,
     }
 
