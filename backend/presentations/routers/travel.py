@@ -14,6 +14,8 @@ from contracts.stream import (
     StreamStartedData,
 )
 from contracts.travel import TravelStreamRequest
+from contracts.vibe import Ideas, Places, VibeRequest
+from domain.travel_planner.errors import TravelPlannerError
 from presentations.dependencies import TravelStreamServiceDep
 
 
@@ -21,6 +23,18 @@ router = APIRouter(
     prefix="/v1/travel",
     tags=["travel"],
 )
+
+
+@router.post("/vibe")
+async def vibe(payload: VibeRequest) -> Ideas | Places:
+    from services.travel_planner.service import gigachat_planner_client
+    from services.travel_planner.vibe import recommend
+
+    try:
+        return await recommend(payload, gigachat_planner_client)
+    except TravelPlannerError as error:
+        logger.warning("Vibe request failed: {}", error.code)
+        raise HTTPException(status_code=503, detail="Подборка временно недоступна") from None
 
 
 class EnrichRequest(BaseModel):

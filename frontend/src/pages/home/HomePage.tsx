@@ -1,3 +1,4 @@
+import { TravelIcon } from '@/features/travel-planner/vibe/TravelIcon';
 import { Check, ChevronRight, History, Map, MessageCircle, Plane, Plus, Search, Trash2, X } from 'lucide-react';
 import { Dialog, Popover } from 'radix-ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -5,6 +6,13 @@ import styled from 'styled-components';
 import { useSearchParams } from 'react-router-dom';
 import { Checkout } from '@/features/travel-planner/checkout/Checkout';
 import { checkoutKey } from '@/features/travel-planner/checkout/useCheckout';
+import { VibeDialog } from '@/features/travel-planner/vibe/VibeDialog';
+import { examples, type ExampleTripIdea } from '@/features/travel-planner/vibe/examples';
+import { preparedTrip, preparedTripMessage } from '@/features/travel-planner/vibe/preparedTrips';
+import type { OpenVibe } from '@/features/travel-planner/vibe/VibeStarter';
+import vibeCss from '@/features/travel-planner/vibe/vibe.module.css';
+import { editTripVibe, setTripVibe, toggleActivity, savedActivities, destinations, vibeContext, fitsTrip, withIdea, type TripIdea } from '@/domain/travel-graph/vibe';
+import type { VibeContent } from '@/domain/travel-graph/backendGraph';
 import type { CheckoutItem } from '@/domain/travel-graph/checkout';
 
 import { hasRenderableRoute, isBackendTravelGraph, type BackendHotelNode, type BackendTravelGraph } from '@/domain/travel-graph/backendGraph';
@@ -59,10 +67,22 @@ export function HomePage() {
   useEffect(() => () => window.clearTimeout(exitTimer.current), []);
   const [pendingHotelCity, setPendingHotelCity] = useState<string>();
   const chatRef = useRef<ChatPanelHandle>(null);
+  const newTripIdea = useRef<{ idea: TripIdea; wishes: string }>();
+  useEffect(() => {
+    const pending = newTripIdea.current;
+    if (!pending) return;
+    // Let the new chat mount (including StrictMode's effect teardown) before starting its stream.
+    const timer = window.setTimeout(() => {
+      newTripIdea.current = undefined;
+      chatRef.current?.applyIdea(pending.idea, pending.wishes);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [activeId]);
   const [cityAction, setCityAction] = useState<{ cityId: string; name: string }>();
   const [cityActionText, setCityActionText] = useState('');
   const cityAnchor = useRef<{ getBoundingClientRect: () => DOMRect } | null>(null);
   const lastSearch = useRef<{ kind: 'transport' | 'hotels'; cityId?: string; hotelPage?: number }>({ kind: 'transport' });
+  const [vibeOptions, openVibe] = useState<Parameters<OpenVibe>[0]>();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [params, setParams] = useSearchParams();
   const initialCheckout = useRef(params.get('checkout'));
@@ -135,6 +155,7 @@ export function HomePage() {
   const openChat = (chat: SavedChat) => {
     if (searching) return;
     if (streaming) chatRef.current?.cancel();
+    openVibe(undefined);
     setActiveId(chat.id); setMessages(chat.messages); graphRef.current = chat.graph; setTravelGraph(chat.graph); setRestoredGraph(true);
     setSelectedNode(undefined); setSelectedTransport(undefined); setHighlightedChoice(undefined); setPinnedPreview(undefined); setCityAction(undefined); setSearchError(''); setSearchNotice(''); setShowAviasales(false);
     window.clearTimeout(exitTimer.current); setExitingStageId(undefined);
@@ -158,6 +179,30 @@ export function HomePage() {
     } catch { deletedChats.current.delete(chat.id); setStorageError(true); }
   };
   const setGraph = useCallback((graph: BackendTravelGraph) => { graphRef.current = graph; setTravelGraph(graph); }, []);
+  const openPreparedTrip = (idea: ExampleTripIdea, createNew = false) => {
+    if (streaming || searching) return;
+    const graph = preparedTrip(idea);
+    const id = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+    const additions: Required<TravelChatMessage>[] = [
+      { id: `example-user-${id}`, role: 'user', content: `Выбираю «${idea.title}»: ${idea.cities.join(' → ')}.` },
+      { id: `example-assistant-${id}`, role: 'assistant', content: preparedTripMessage(idea) },
+    ];
+    openVibe(undefined);
+    if (createNew) {
+      const chat = { ...newChat(), title: graph.extensions?.tripIntent?.title || idea.title, graph, messages: [...initialMessages, ...additions] };
+      setChats(current => [chat, ...current]);
+      openChat(chat);
+    } else {
+      if (!hasRenderableRoute(graphRef.current)) chatRef.current?.prepareGraphTransition();
+      setMessages(current => [...current, ...additions]);
+      setGraph(graph);
+      setSelectedNode(undefined); setSelectedTransport(undefined); setHighlightedChoice(undefined); setPinnedPreview(undefined);
+      setCityAction(undefined); setSearchError(''); setSearchNotice(''); setShowAviasales(false);
+      setRestoredGraph(true);
+      setAnimateEntry(true);
+    }
+    setMobileView('route');
+  };
   const handleCityRemove = useCallback((cityId: string) => {
     const graph = graphRef.current;
     if (!graph) return;
@@ -352,6 +397,8 @@ export function HomePage() {
   const cityHotels = travelGraph?.nodes.filter((node): node is BackendHotelNode => node.type === 'hotel' && node.parentCityId === inspectedCityId) ?? [];
   const hotelPage = inspectedCityId ? travelGraph?.extensions?.hotelSearchPages?.[inspectedCityId] : undefined;
   const activeChat = chats.find(chat => chat.id === activeId);
+  const savedCount = travelGraph ? savedActivities(travelGraph).length : 0;
+  const showLocal = () => openVibe({ saved: !!savedCount, tab: travelGraph && destinations(travelGraph).length ? 'local' : 'ideas' });
   const isCentered = !hasRenderableRoute(travelGraph);
   const isWelcome = isCentered && !messages.some(message => message.role === 'user');
   const filteredChats = chats.filter(chat => `${chat.title} ${chat.messages.filter(message => message.role === 'user').map(message => message.content).join(' ')}`.toLocaleLowerCase('ru-RU').includes(historyQuery.trim().toLocaleLowerCase('ru-RU')));
@@ -398,7 +445,15 @@ export function HomePage() {
                 {filteredChats.length === 0 ? <HistoryEmpty>Ничего не найдено. Попробуйте изменить запрос.</HistoryEmpty> : filteredChats.map(chat => {
                   const preview = [...chat.messages].reverse().find(message => message.role === 'user' && message.content)?.content;
                   const active = chat.id === activeId;
-                  return <div key={chat.id} style={{ display: "flex", alignItems: "center" }}><HistoryItem type="button" $active={active} onClick={() => { openChat(chat); setHistoryOpen(false); setHistoryQuery(''); }}><span className="item-icon"><MessageCircle size={18} /></span><span className="item-text"><strong>{chat.title}</strong><span>{preview || 'Начните планировать путешествие'}</span></span>{active ? <span className="current"><Check size={14} /> Текущая</span> : <ChevronRight className="item-arrow" size={17} aria-hidden="true" />}</HistoryItem><button type="button" aria-label={`Удалить поездку ${chat.title}`} title="Удалить поездку" onClick={() => void deleteChat(chat)} style={{ border: 0, background: "transparent", color: "#718096", cursor: "pointer", padding: 10 }}><Trash2 size={17} /></button></div>;
+                  const saved = chat.graph ? savedActivities(chat.graph).length : 0;
+                  return <div key={chat.id} style={{ display: "flex", alignItems: "center" }}><HistoryItem type="button" $active={active} onClick={() => { openChat(chat); setHistoryOpen(false); setHistoryQuery(''); }}><span className="item-icon"><MessageCircle size={18} /></span><span className="item-text"><strong>{chat.title}</strong><span>{preview || 'Начните планировать путешествие'}</span></span>{active ? <span className="current"><Check size={14} /> Текущая</span> : <ChevronRight className="item-arrow" size={17} aria-hidden="true" />}</HistoryItem>
+                    {saved > 0 && <button type="button" className={vibeCss.launch} aria-label={`Открыть сохранённые места — ${chat.title}`} onClick={() => {
+                      openChat(chat);
+                      setHistoryOpen(false);
+                      setHistoryQuery('');
+                      openVibe({ tab: 'local', saved: true });
+                    }}><TravelIcon size={15}/>{saved}</button>}
+                    <button type="button" aria-label={`Удалить поездку ${chat.title}`} title="Удалить поездку" onClick={() => void deleteChat(chat)} style={{ border: 0, background: "transparent", color: "#718096", cursor: "pointer", padding: 10 }}><Trash2 size={17} /></button></div>;
                 })}
               </HistoryList>
               <HistoryDialogFooter><button onClick={() => { createChat(); setHistoryOpen(false); setHistoryQuery(''); }}><Plus size={17} /> Новая поездка</button></HistoryDialogFooter>
@@ -406,10 +461,17 @@ export function HomePage() {
           </Dialog.Portal>
         </Dialog.Root>
         {storageError && <span role="alert">История недоступна или не сохранена на сервере. Проверьте соединение.</span>}</ChatHistory>
-      <ChatPanel ref={chatRef} key={activeId} currentGraph={travelGraph ?? {}} onGraphUpdate={updateGraph} prepareRequestGraph={message => { const graph = graphRef.current; if (!graph) return {}; const next = releaseDeletedCitiesForRequest(graph, message); if (next !== graph) setGraph(next); return next; }} messages={messages} onMessagesChange={setMessages} onStreamingChange={setStreaming} centered={isCentered} welcome={isWelcome} disabled={!historyReady} /></Sidebar>
+      <ChatPanel onOpenVibe={openVibe} onChooseExample={idea => openPreparedTrip(idea)} ref={chatRef} key={activeId} currentGraph={travelGraph ?? {}} onGraphUpdate={updateGraph} prepareRequestGraph={message => { const graph = graphRef.current; if (!graph) return {}; const next = releaseDeletedCitiesForRequest(graph, message); if (next !== graph) setGraph(next); return next; }} messages={messages} onMessagesChange={setMessages} onStreamingChange={setStreaming} onVibeConfirm={() => {
+        const graph = graphRef.current; const vibe = graph?.extensions?.vibe;
+        if (graph && vibe && !streaming && !searching) setGraph(setTripVibe(graph, { ...vibe, status: 'confirmed' }));
+      }} onVibeEdit={(content: VibeContent) => {
+        const graph = graphRef.current;
+        if (graph && !streaming && !searching) setGraph(editTripVibe(graph, content));
+      }} centered={isCentered} welcome={isWelcome} disabled={!historyReady || searching} /></Sidebar>
       <Workspace $welcome={isCentered} $mobileView={mobileView}>
         <Topbar>
           <TitleBlock><h1>{title}</h1><span>{subtitle}</span></TitleBlock>
+          <button className={vibeCss.launch} onClick={showLocal} disabled={streaming || searching}><TravelIcon size={16}/> Вайб{savedCount ? ' · ' + savedCount : ''}</button>
         </Topbar>
         {(streaming || searching) && <WorkStatus $hasGraph={Boolean(travelGraph)} role="status" aria-live="polite"><span className="flight" aria-hidden="true"><i /><Plane size={20} /></span><span>{searching ? 'Ищем варианты поездки' : 'Планируем маршрут'}</span></WorkStatus>}
         <TravelGraphCanvas
@@ -491,15 +553,50 @@ export function HomePage() {
           {!searching && !streaming && nextStage && travelGraph.edges.some(edge => edge.stageId === nextStage.id && edge.options.length > 0) && <button onClick={() => void search(travelGraph, 'transport')}>Обновить варианты</button>}
           {!searching && !streaming && nextStage && !travelGraph.edges.some(edge => edge.stageId === nextStage.id) && (nextStage.departureDate ? <button onClick={() => void search(travelGraph, 'transport')}>Искать следующий этап</button> : <><span role="status">Для поиска нужна дата отправления</span><button onClick={() => { setMobileView('chat'); setMessages(current => [...current, { id: `date-clarification-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`, role: 'assistant', content: 'Чтобы найти билеты, нужна дата.\n[ВОПРОС] Когда вы планируете отправиться?' }]); }}>Указать дату</button></>)}
         </TripBar>}
-        {checkoutOpen && travelGraph && <Checkout key={activeId} chat={activeId} graph={travelGraph}
+        {checkoutOpen && travelGraph && <Checkout onVibe={showLocal} key={'checkout-' + activeId} chat={activeId} graph={travelGraph}
           title={title} people={travellerCount} busy={searching || streaming} onClose={closeCheckout} onEdit={editCheckoutItem}
           onReplace={choice => setGraph(applyTransportDecision(travelGraph, choice, 'confirm'))} />}
       </Workspace>
+      {vibeOptions && <VibeDialog options={vibeOptions} graph={travelGraph} key={activeId}
+        busy={searching || streaming} context={vibeContext(travelGraph, messages.filter(m => m.role === 'user').map(m => m.content))}
+        onClose={() => openVibe(undefined)}
+        onApply={(idea, wishes) => {
+          const graph = graphRef.current;
+          const locked = graph && (graph.selections.hotels.length || graph.selections.transport.length);
+          if (locked && fitsTrip(graph, idea)) {
+            setGraph(withIdea(graph, idea));
+            openVibe({ tab: 'local' });
+            return;
+          }
+          const example = !wishes.trim() ? examples.find(item => item === idea) : undefined;
+          if (checkoutOpen) closeCheckout();
+          openVibe(undefined);
+          if (example) {
+            openPreparedTrip(example, Boolean(locked));
+          } else if (locked) {
+            newTripIdea.current = { idea, wishes };
+            createChat();
+          } else {
+            setMobileView('chat');
+            chatRef.current?.applyIdea(idea, wishes);
+          }
+        }}
+        onSave={activity => {
+          const graph = graphRef.current;
+          if (graph && !searching && !streaming) setGraph(toggleActivity(graph, activity));
+        }}
+      />}
     </AppShell>
   );
 }
 
 const AppShell = styled.main`
+  @media (prefers-reduced-motion: no-preference) {
+    @keyframes settle-bar { from { opacity: 0; translate: 0 6px; } }
+    header button, nav button, footer button { transition: transform 200ms cubic-bezier(.2,.8,.2,1); }
+    header button:active, nav button:active, footer button:active { transform: scale(.97); }
+    nav button[aria-pressed=true], footer button, footer [role=status] { animation: settle-bar 240ms cubic-bezier(.2,.8,.2,1); }
+  }
   position: relative;
   display: grid;
   grid-template-columns: clamp(340px, 30vw, 420px) minmax(0, 1fr);
@@ -515,6 +612,11 @@ const WelcomeBackdrop = styled.div`
   background: radial-gradient(ellipse at 50% 108%, #dcecff 0, transparent 56%), linear-gradient(180deg, #f8fbff 0%, #f5f9ff 100%);
   &::before { position: absolute; inset: 0; content: ''; opacity: .5; background-image: radial-gradient(#bdcfe7 1px, transparent 1px); background-size: 30px 30px; mask-image: radial-gradient(ellipse at center, transparent 15%, #000 100%); }
   .orbit { position: absolute; width: min(68vw, 850px); height: min(68vw, 850px); border: 1px solid #dce9f8; border-radius: 50%; }
+  @media (prefers-reduced-motion: no-preference) {
+    .orbit::after { content: ''; position: absolute; inset: -4px; background: radial-gradient(circle at 85% 85%, #97c4ff 0 4px, transparent 5px), radial-gradient(circle at 15% 15%, #97c4ff 0 4px, transparent 5px); animation: orbit-drift 65s linear infinite; }
+    .orbit-two::after { animation-direction: reverse; animation-delay: -8s; }
+    @keyframes orbit-drift { to { transform: rotate(360deg); } }
+  }
   .orbit-one { left: -28%; top: -33%; }
   .orbit-two { right: -27%; bottom: -47%; }
 `;
@@ -582,7 +684,7 @@ const HistorySearch = styled.label`
 `;
 const HistoryList = styled.div`min-height: 100px; overflow-y: auto; padding: 0 16px 12px;`;
 const HistoryItem = styled.button<{ $active: boolean }>`
-  display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; border: 1px solid ${({ $active }) => $active ? '#cce0ff' : 'transparent'}; border-radius: 12px; background: ${({ $active }) => $active ? '#f2f7ff' : '#fff'}; text-align: left; cursor: pointer;
+  display: flex; align-items: center; gap: 12px; min-width: 0; width: 100%; padding: 12px; border: 1px solid ${({ $active }) => $active ? '#cce0ff' : 'transparent'}; border-radius: 12px; background: ${({ $active }) => $active ? '#f2f7ff' : '#fff'}; text-align: left; cursor: pointer;
   &:hover { background: #f4f8fe; }
   .item-icon { display: grid; place-items: center; flex: 0 0 40px; height: 40px; border-radius: 11px; color: #146ff5; background: #e9f2ff; }
   .item-text { display: grid; gap: 5px; flex: 1; min-width: 0; }

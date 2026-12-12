@@ -101,6 +101,7 @@ class LangGraphTravelStreamService:
                 draft=final_draft,
                 source_graph=request.current_graph,
                 stream_id=stream_id,
+                source_message=request.chat_history[-1].content,
             )
             graph = base_graph
             if self._enricher is not None:

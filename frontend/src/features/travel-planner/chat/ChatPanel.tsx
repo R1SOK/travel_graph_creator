@@ -1,7 +1,11 @@
-import { ArrowUp, Bot, Compass, MapPin, MessageCircleQuestion, Plane } from 'lucide-react';
+import { TravelIcon, TravelWait } from '../vibe/TravelIcon';
+import { ArrowUp, Bot, Compass, MapPin, MessageCircleQuestion } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import styled from 'styled-components';
+
+import { VibeCard } from '@/features/travel-planner/vibe/VibeCard';
+import type { VibeContent } from '@/domain/travel-graph/backendGraph';
 
 import { Chip } from '@/shared/ui/Chip';
 import { IconButton } from '@/shared/ui/IconButton';
@@ -9,7 +13,9 @@ import { isBackendTravelGraph, type BackendTravelGraph } from '@/domain/travel-g
 
 import { streamTravelChat, type TravelChatMessage } from './api/travelChatStream';
 import { describeQuestion, formatDateAnswer, parseAssistantMessage } from './clarifications';
-import { StarterIdeas } from './StarterIdeas';
+import { VibeStarter, type OpenVibe } from '../vibe/VibeStarter';
+import type { ExampleTripIdea } from '../vibe/examples';
+import { destinations, ideaPrompt, withIdea, type TripIdea } from '@/domain/travel-graph/vibe';
 import { optionImages } from './travelImages';
 
 type ChatPanelProps = {
@@ -19,42 +25,28 @@ type ChatPanelProps = {
   messages: Required<TravelChatMessage>[];
   onMessagesChange: React.Dispatch<React.SetStateAction<Required<TravelChatMessage>[]>>;
   onStreamingChange: (streaming: boolean) => void;
+  onVibeConfirm: () => void;
+  onOpenVibe: OpenVibe;
+  onChooseExample: (idea: ExampleTripIdea) => void;
+  onVibeEdit: (content: VibeContent) => void;
   centered?: boolean;
   welcome?: boolean;
   disabled?: boolean;
 };
 
-const waitingSteps = (origin: string | undefined, hasHistory: boolean) => [
-  'Зафиксировал направление',
-  origin ? `Город отправления: ${origin}` : 'Город отправления: уточняю',
-  ...(hasHistory ? ['Изучил историю запросов', 'Учту предпочтения: исключу автобусы'] : []),
-  'Ищу авиабилеты',
-  'Нашёл авиабилеты',
-  'Смотрю, дешевле ли с пересадкой',
-  'Ищу билеты на поезд',
-  'Ищу, как сэкономить',
-];
-
 export const initialMessages: Required<TravelChatMessage>[] = [
   { id: 'greeting', role: 'assistant', content: 'Привет! Расскажите, какую поездку планируете. Если пока не знаете город или даты — так и напишите.' },
 ];
 
-export type ChatPanelHandle = { sendMessage: (message: string) => void; prepareGraphTransition: () => void; cancel: () => void };
+export type ChatPanelHandle = { applyIdea: (idea: TripIdea, wishes: string) => void; sendMessage: (message: string) => void; prepareGraphTransition: () => void; cancel: () => void };
 
-export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function ChatPanel({ currentGraph, onGraphUpdate, prepareRequestGraph, messages, onMessagesChange: setMessages, onStreamingChange, centered = false, welcome = false, disabled = false }, ref) {
+export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function ChatPanel({ currentGraph, onGraphUpdate, prepareRequestGraph, messages, onMessagesChange: setMessages, onStreamingChange, onOpenVibe, onChooseExample, onVibeConfirm, onVibeEdit, centered = false, welcome = false, disabled = false }, ref) {
   const [value, setValue] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamStatus, setStreamStatus] = useState<string>();
-  const [waitingNote, setWaitingNote] = useState(0);
-  const [waitingStepsForRequest, setWaitingStepsForRequest] = useState<string[]>([]);
-  useEffect(() => {
-    if (!isStreaming) { setWaitingNote(0); return; }
-    const timer = window.setInterval(() => setWaitingNote(current => Math.min(current + 1, waitingStepsForRequest.length - 1)), 3500);
-    return () => window.clearInterval(timer);
-  }, [isStreaming, waitingStepsForRequest]);
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [dates, setDates] = useState<Record<number, { start: string; end: string }>>({});
-  const [failedRequest, setFailedRequest] = useState<{ assistantId: string; content: string }>();
+  const [failedRequest, setFailedRequest] = useState<{ assistantId: string; content: string; idea?: TripIdea }>();
   const hasCurrentGraph = isBackendTravelGraph(currentGraph);
   const hasGraph = hasCurrentGraph && !centered;
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -75,9 +67,9 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   useEffect(() => () => activeRequest.current?.abort(), []);
 
   useEffect(() => {
-    if (centered && panelRef.current) panelRef.current.scrollTo({ top: panelRef.current.scrollHeight });
+    if (centered && panelRef.current) panelRef.current.scrollTo({ top: welcome ? 0 : panelRef.current.scrollHeight });
     else messagesEndRef.current?.scrollIntoView({ block: 'end' });
-  }, [messages, streamStatus, centered, needsAnswer]);
+  }, [messages, streamStatus, centered, needsAnswer, welcome]);
 
   useLayoutEffect(() => {
     const input = inputRef.current;
@@ -103,11 +95,11 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     }
   }, [centered]);
 
-  const send = async (suggestedMessage?: string, answerOverride = answers, retry?: { assistantId: string; content: string }) => {
+  const send = async (suggestedMessage?: string, answerOverride = answers, retry?: { assistantId: string; content: string; idea?: TripIdea }, idea = retry?.idea) => {
     const freeText = (suggestedMessage ?? value).trim();
-    const invalid = needsAnswer && parsedLatest.questions.some((_, index) => !answerOverride[index] && dates[index]?.start && dates[index]?.end && dates[index].end < dates[index].start);
+    const invalid = !idea && needsAnswer && parsedLatest.questions.some((_, index) => !answerOverride[index] && dates[index]?.start && dates[index]?.end && dates[index].end < dates[index].start);
     if (invalid) return;
-    const filledAnswers = needsAnswer ? parsedLatest.questions.flatMap((item, index) => {
+    const filledAnswers = needsAnswer && !invalidDateRange ? parsedLatest.questions.flatMap((item, index) => {
       const answer = answerOverride[index]?.trim() || formatDateAnswer(dates[index]?.start, dates[index]?.end);
       return answer ? [`${item.question} ${answer}`] : [];
     }) : [];
@@ -122,9 +114,6 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     setMessages(current => [...(retry ? current.filter(item => item.id !== retry.assistantId) : [...current, userMessage]), { id: assistantMessageId, content: '', role: 'assistant' }]);
     setFailedRequest(undefined);
     setValue('');
-    const origin = isBackendTravelGraph(requestGraph) ? requestGraph.nodes.find(node => node.type === 'city' && node.extensions?.role === 'origin')?.name : undefined;
-    setWaitingStepsForRequest(waitingSteps(origin, messages.some(item => item.role === 'user')));
-    setWaitingNote(0);
     setIsStreaming(true);
     onStreamingChange(true);
     setStreamStatus('Подключаюсь к планировщику');
@@ -142,13 +131,17 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
           setMessages(current => current.map(item => item.id === assistantMessageId ? { ...item, content: item.content + event.delta } : item));
         }
         if (event.type === 'status') setStreamStatus(event.message);
-        if (event.type === 'graph.updated') onGraphUpdate(event.graph, requestGraph);
+        if (event.type === 'graph.updated') {
+          const graph = event.graph;
+          const fresh = isBackendTravelGraph(graph) && (!isBackendTravelGraph(requestGraph) || graph.generatedAt !== requestGraph.generatedAt);
+          onGraphUpdate(idea && fresh ? withIdea(graph, idea) : graph, requestGraph);
+        }
       }, controller.signal);
     } catch (error) {
       if (controller.signal.aborted) return;
       const errorMessage = error instanceof TypeError ? 'Не удалось связаться с планировщиком. Проверьте соединение и попробуйте ещё раз.' : error instanceof Error ? error.message : 'Не удалось получить ответ. Попробуйте ещё раз.';
       setMessages(current => current.map(item => item.id === assistantMessageId ? { ...item, content: errorMessage } : item));
-      setFailedRequest({ assistantId: assistantMessageId, content: message });
+      setFailedRequest({ assistantId: assistantMessageId, content: message, idea });
     } finally {
       if (activeRequest.current === controller) {
         activeRequest.current = undefined;
@@ -159,24 +152,26 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     }
   };
 
-  useImperativeHandle(ref, () => ({ sendMessage: message => { void send(message); }, prepareGraphTransition: () => { composerStartRect.current = composerRef.current?.getBoundingClientRect(); }, cancel: () => { activeRequest.current?.abort(); activeRequest.current = undefined; setIsStreaming(false); onStreamingChange(false); } }));
+  useImperativeHandle(ref, () => ({ applyIdea: (idea, wishes) => { void send(ideaPrompt(idea, wishes), answers, undefined, idea); }, sendMessage: message => { void send(message); }, prepareGraphTransition: () => { composerStartRect.current = composerRef.current?.getBoundingClientRect(); }, cancel: () => { activeRequest.current?.abort(); activeRequest.current = undefined; setIsStreaming(false); onStreamingChange(false); } }));
 
   return (
     <Panel ref={panelRef} $centered={centered} $welcome={welcome}>
       {welcome && <WelcomeIntro>
-        <RouteMark aria-hidden="true"><span><MapPin size={19} /></span><i /><span className="plane"><Plane size={20} /></span><i /><span><MapPin size={19} /></span></RouteMark>
+        <RouteMark aria-hidden="true"><span><MapPin size={19} /></span><i /><span className="symbol"><TravelIcon size={28} /></span><i /><span><MapPin size={19} /></span></RouteMark>
         <Eyebrow><Compass size={14} aria-hidden="true" /> ВАШ ПЛАН ПУТЕШЕСТВИЯ</Eyebrow>
         <h1>Куда отправимся?</h1>
-        <p>Расскажите о своей идее — поможем собрать маршрут, найти билеты и жильё.</p>
+        <p>Соберём поездку с вашим вайбом.</p>
       </WelcomeIntro>}
       {!welcome && <Messages $centered={centered} aria-label="Переписка о путешествии">
         {messages.map(message => {
           const parsed = message.role === 'assistant' ? parseAssistantMessage(message.content) : undefined;
           const current = message.id === latest?.id;
           const body = parsed ? [parsed.message, ...(!current ? parsed.questions.map(item => item.question) : [])].filter(Boolean).join('\n') : message.content;
-          if (current && isStreaming && message.role === 'assistant') return <Message $assistant key={message.id} role="status" aria-live="polite"><Waiting><Typing>{streamStatus || 'AI готовит ответ'}<span>.</span><span>.</span><span>.</span></Typing><WaitingSteps aria-label="Пример этапов ожидания"><small>Пример этапов поиска</small>{waitingStepsForRequest.slice(Math.max(0, waitingNote - 2), waitingNote + 1).map((step, index, shown) => <WaitingStep key={step} $current={index === shown.length - 1}><span aria-hidden="true">{index === shown.length - 1 ? '•' : '✓'}</span>{step}</WaitingStep>)}</WaitingSteps></Waiting></Message>;
+          if (current && isStreaming && message.role === 'assistant') return <Message $assistant key={message.id} role="status" aria-live="polite"><TravelWait label={streamStatus || 'Готовим ответ'} /></Message>;
           return body ? <Message $assistant={message.role === 'assistant'} $user={message.role === 'user'} key={message.id}><ReactMarkdown>{body}</ReactMarkdown>{failedRequest?.assistantId === message.id && <RetryButton type="button" disabled={isStreaming || disabled} onClick={() => void send(failedRequest.content, answers, failedRequest)}>Повторить запрос</RetryButton>}</Message> : null;
         })}
+        {!hasCurrentGraph && !isStreaming && <Suggestion disabled={disabled} onClick={() => onOpenVibe({ tab: 'ideas', wishes: messages.filter(m => m.role === 'user').map(m => m.content).join('\n') })}>Сравнить идеи поездки</Suggestion>}
+        {hasCurrentGraph && <VibeCard local={!!destinations(currentGraph).length} onOpen={tab => onOpenVibe({ tab })} vibe={currentGraph.extensions?.vibe} disabled={disabled || isStreaming} onConfirm={onVibeConfirm} onEdit={onVibeEdit} />}
         <div ref={messagesEndRef} />
       </Messages>}
       {needsAnswer && <Clarification aria-labelledby="clarification-title" role="region">
@@ -209,18 +204,22 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
         <Suggestion disabled={isStreaming} onClick={() => void send('Измени даты поездки')}>Изменить даты</Suggestion>
         <Suggestion disabled={isStreaming} onClick={() => void send('Сделай маршрут подешевле')}>Подешевле</Suggestion>
         <Suggestion disabled={isStreaming} onClick={() => void send('Хочу маршрут без пересадок')}>Без пересадок</Suggestion>
-        <Suggestion disabled={isStreaming} onClick={() => void send('Что посмотреть в городе? Предложи идеи и практические советы.')}>Что посмотреть</Suggestion>
-        <Suggestion disabled={isStreaming} onClick={() => void send('Составь примерную программу поездки по дням с учётом времени в пути.')}>План по дням</Suggestion>
+        <Suggestion disabled={isStreaming} onClick={() => onOpenVibe({ tab: 'local' })}>Что посмотреть</Suggestion>
         </>}
       </Suggestions>}
       <Composer ref={composerRef} $welcome={welcome}>
         <ComposerInput ref={inputRef} rows={welcome ? 3 : 1} aria-label={needsAnswer ? 'Ответ на уточнение' : 'Сообщение планировщику'} disabled={isStreaming || disabled} value={value} onChange={event => setValue(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} placeholder={needsAnswer ? 'Ваш ответ…' : welcome ? 'Например, из Москвы в Казань на три дня' : 'Напишите сообщение…'} />
+        {welcome && !value && <Examples aria-hidden="true">
+          <span>Например, из Москвы в Казань на три дня</span>
+          <span>Хочу к морю, с книжкой и без будильника</span>
+          <span>Хочу бродить по Стамбулу и искать лучшие кофейни</span>
+        </Examples>}
         <ComposerBottom $welcome={welcome}>
           {welcome && <span>По умолчанию: из Москвы, 1 путешественник</span>}
           <SendButton aria-label="Отправить сообщение" disabled={isStreaming || disabled || invalidDateRange || (!value.trim() && !hasAnswer)} size="s" variant="accent" onClick={() => void send()}><ArrowUp size={19} /></SendButton>
         </ComposerBottom>
       </Composer>
-      {welcome ? <StarterIdeas disabled={disabled} onSelect={prompt => { setValue(prompt); inputRef.current?.focus(); }} /> : <Disclaimer><Bot size={12} aria-hidden="true" /> AI может ошибаться. Проверяйте важную информацию.</Disclaimer>}
+      {welcome ? <VibeStarter value={value} open={onOpenVibe} onChooseExample={onChooseExample} disabled={disabled} onSelect={prompt => { setValue(prompt); inputRef.current?.focus(); }} /> : <Disclaimer><Bot size={12} aria-hidden="true" /> AI может ошибаться. Проверяйте важную информацию.</Disclaimer>}
     </Panel>
   );
 });
@@ -241,6 +240,14 @@ function createClientRequestId(): string {
 }
 
 const Panel = styled.aside<{ $centered: boolean; $welcome: boolean }>`
+  @media (prefers-reduced-motion: no-preference) {
+    @keyframes chat-arrive { from { opacity: 0; translate: 0 7px; filter: blur(2px); } }
+    @keyframes chat-pop { from { opacity: 0; transform: translateY(4px) scale(.98); } }
+    button:not(:disabled) { transition: transform 180ms cubic-bezier(.2,.8,.2,1), filter 180ms linear; }
+    button:enabled:active { transform: scale(.966); }
+    button[aria-pressed=true] { animation: chat-pop 190ms cubic-bezier(.2,.8,.2,1); }
+    > section, form, details[open] p { animation: chat-arrive 240ms cubic-bezier(.2,.8,.2,1); }
+ }
   display: flex;
   flex-direction: column;
   justify-content: ${({ $centered }) => $centered ? 'safe center' : 'flex-start'};
@@ -257,20 +264,35 @@ const Panel = styled.aside<{ $centered: boolean; $welcome: boolean }>`
   @media (max-width: 760px) { width: 100%; padding: ${({ $centered }) => $centered ? '88px 20px max(24px, env(safe-area-inset-bottom))' : '16px 16px max(16px, env(safe-area-inset-bottom))'}; }
 `;
 const WelcomeIntro = styled.div`
+  @media (prefers-reduced-motion: no-preference) {
+    > * { animation: chat-arrive 460ms cubic-bezier(.22,1,.36,1) backwards; }
+    > :nth-child(2) { animation-delay: 65ms; }
+    h1 { animation-delay: 105ms; }
+    p { animation-delay: 150ms; }
+ }
   text-align: center;
   h1 { margin: 13px 0 10px; color: #17243b; font-size: clamp(32px, 3.4vw, 46px); line-height: 1.12; letter-spacing: -.045em; }
   p { max-width: 390px; margin: 0 auto; color: #5e6f86; font-size: 15px; line-height: 1.55; }
   @media (max-height: 700px) { h1 { margin-top: 8px; } }
 `;
 const RouteMark = styled.div`
+  @media (prefers-reduced-motion: no-preference) {
+    > .symbol { animation: float-symbol 4s ease-in-out infinite; }
+    > i { position: relative; }
+    > i::after { content: ''; position: absolute; width: 5px; height: 5px; top: -3px; left: 0; border-radius: 50%; background: #3683f1; animation: hop 4s cubic-bezier(.4,0,.4,1) infinite; }
+    > i:last-of-type::after { animation-delay: 1.65s; }
+    @keyframes hop { 0%, 42%, 100% { opacity: 0; } 7%, 34% { opacity: 1; } 42%, 100% { transform: translateX(48px); } }
+    @keyframes float-symbol { 50% { transform: translateY(-3px); } }
+ }
   display: flex; align-items: center; justify-content: center; margin: 0 auto 30px;
-  span { display: grid; place-items: center; width: 37px; height: 37px; border: 1px solid #c9ddfa; border-radius: 50%; color: #286ce4; background: #fff; box-shadow: 0 5px 16px #2b5b9810; }
-  span.plane { width: 48px; height: 48px; border-color: #1768e8; color: #fff; background: #1768e8; box-shadow: 0 9px 22px #1768e83b; }
-  .plane svg { transform: rotate(25deg); }
-  i { width: 44px; border-top: 1px dashed #9abbe9; }
+  > span { display: grid; place-items: center; width: 37px; height: 37px; border: 1px solid #c9ddfa; border-radius: 50%; color: #286ce4; background: #fff; box-shadow: 0 5px 16px #2b5b9810; }
+  > .symbol { width: 56px; height: 56px; border-color: #1768e8; color: #fff; background: #1768e8; box-shadow: 0 9px 22px #1768e83b; }
+
+  > i { width: 54px; border-top: 1px dashed #9abbe9; }
   @media (max-height: 700px) { margin-bottom: 16px; }
 `;
 const Eyebrow = styled.div`
+  @media (prefers-reduced-motion: no-preference) { svg { animation: orient 7s cubic-bezier(.4,0,.25,1) infinite; } @keyframes orient { 40%, 70% { transform: rotate(0); } 50% { transform: rotate(-32deg); } 60% { transform: rotate(12deg); } } }
   display: inline-flex; align-items: center; justify-content: center; gap: 7px; color: #3067b9; font-size: 10px; font-weight: 750; letter-spacing: .12em;
 `;
 const Messages = styled.div<{ $centered: boolean }>`
@@ -285,6 +307,7 @@ const Messages = styled.div<{ $centered: boolean }>`
   scrollbar-color: #cbd9ea transparent;
 `;
 const Message = styled.div<{ $assistant?: boolean; $user?: boolean }>`
+  @media (prefers-reduced-motion: no-preference) { &:last-of-type, &:nth-last-child(2), &[role=status] { animation: chat-pop 210ms cubic-bezier(.2,.8,.2,1); } }
   align-self: ${props => (props.$user ? 'flex-end' : 'flex-start')};
   max-width: 92%;
   margin: 0;
@@ -319,6 +342,7 @@ const Suggestion = styled(Chip)`
   &:disabled { opacity: .55; cursor: default; }
 `;
 const Clarification = styled.section`
+  @media (prefers-reduced-motion: no-preference) { animation: chat-arrive 280ms cubic-bezier(.2,.8,.2,1); }
   flex: 0 0 auto;
   margin: 0 0 12px;
   padding: 16px;
@@ -369,6 +393,12 @@ const AnswerSubmit = styled.button`
   &:focus-visible { outline: 2px solid #0756c9; outline-offset: 2px; }
 `;
 const Composer = styled.div<{ $welcome: boolean }>`
+  position: relative;
+  @media (prefers-reduced-motion: no-preference) {
+    textarea:has(+ [aria-hidden=true])::placeholder { opacity: 0; }
+    textarea:focus + [aria-hidden=true] { visibility: hidden; }
+    transition: box-shadow 230ms cubic-bezier(.2,.82,.22,1);
+    ${({ $welcome }) => $welcome && 'animation: chat-arrive 420ms 125ms cubic-bezier(.2,.82,.22,1) backwards;'} }
   display: flex;
   flex-direction: ${({ $welcome }) => $welcome ? 'column' : 'row'};
   align-items: ${({ $welcome }) => $welcome ? 'stretch' : 'flex-end'};
@@ -381,6 +411,23 @@ const Composer = styled.div<{ $welcome: boolean }>`
   box-shadow: ${({ $welcome }) => $welcome ? '0 20px 54px rgba(43, 82, 133, .12), 0 3px 12px rgba(43, 82, 133, .05)' : '0 3px 12px rgba(43, 82, 133, .04)'};
   &:focus-within { border-color: #7eaff0; box-shadow: 0 0 0 3px #dcecff, 0 12px 32px #2b528512; }
 `;
+const Examples = styled.div`
+  display: none;
+  @media (prefers-reduced-motion: no-preference) {
+    display: grid; position: absolute; inset: 20px 18px auto; pointer-events: none;
+    color: #788ca7; font: 14px/1.5 var(--app-font-family-text);
+    span { grid-area: 1/1; opacity: 0; animation: hint-cycle 16.5s cubic-bezier(.22,.85,.25,1) infinite; }
+    span:first-child { animation-delay: -1s; }
+    span:nth-child(2) { animation-delay: -12s; }
+    span:nth-child(3) { animation-delay: -6.5s; }
+    @keyframes hint-cycle {
+      0% { opacity: 0; transform: translateY(5px); }
+      2.5%, 31% { opacity: 1; transform: none; }
+      33.33%, 100% { opacity: 0; transform: translateY(-4px); }
+    }
+  }
+  @media (max-width: 760px) { font-size: 16px; }
+`;
 const ComposerInput = styled.textarea`
   display: block; flex: 1; width: 100%; min-width: 0; min-height: 22px; max-height: 150px; padding: 2px 0; border: 0; outline: 0; resize: none; overflow-y: auto; color: #263b58; background: transparent; font: 14px/1.5 var(--app-font-family-text);
   &::placeholder { color: #8797aa; }
@@ -391,29 +438,16 @@ const ComposerBottom = styled.div<{ $welcome: boolean }>`
   > span { color: #77889e; font-size: 11px; text-align: left; }
 `;
 const SendButton = styled(IconButton)`
+  @media (prefers-reduced-motion: no-preference) {
+    svg { transition: transform 220ms cubic-bezier(.22,1,.36,1); }
+    &:enabled svg { animation: send-ready 320ms cubic-bezier(.22,1,.36,1); }
+    &:enabled:hover svg { transform: translateY(-2px); }
+    @keyframes send-ready { 40% { transform: translateY(-3px); } }
+ }
   width: 40px;
   height: 40px;
   border-radius: 12px;
   &:focus-visible { outline: 2px solid #146ff5; outline-offset: 3px; }
-`;
-const Waiting = styled.div`display: grid; gap: 7px;`;
-const WaitingSteps = styled.div`
-  display: grid; gap: 6px; padding-top: 5px;
-  small { color: #8a98a9; font-size: 10px; }
-`;
-const WaitingStep = styled.div<{ $current: boolean }>`
-  display: flex; gap: 8px; align-items: baseline; color: ${({ $current }) => $current ? '#344a64' : '#8291a3'}; font-size: 12px; line-height: 1.4;
-  > span { color: #3982e9; font-weight: 700; }
-  animation: step-in 220ms cubic-bezier(.22, 1, .36, 1) both;
-  @keyframes step-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
-  @media (prefers-reduced-motion: reduce) { animation: none; }
-`;
-const Typing = styled.span`
-  span { display: inline-block; animation: pulse 1.1s infinite; }
-  span:nth-child(2) { animation-delay: 120ms; }
-  span:nth-child(3) { animation-delay: 240ms; }
-  @keyframes pulse { 50% { opacity: .25; } }
-  @media (prefers-reduced-motion: reduce) { span { animation: none; } }
 `;
 const Disclaimer = styled.p`
   display: flex;

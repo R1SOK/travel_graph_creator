@@ -1,3 +1,6 @@
+export type VibeContent = { summary: string; stated: string[]; inferred: string[]; avoid: string[] };
+export type TripVibe = VibeContent & { status: 'suggested' | 'confirmed'; sourceText: string };
+
 export type Money = {
   amount: number;
   currency: string;
@@ -119,7 +122,9 @@ export type BackendTravelGraph = {
     visibleTransportOptions?: Record<string, string[]>;
     hotelSearchPages?: Record<string, { page: number; hasMore: boolean }>;
     aviasalesPrices?: Record<string, { origin: string; destination: string; offers: Array<{ price: number; currency: string; departureAt?: string; airline?: string; transfers?: number; expiresAt?: string; url: string }> }>;
-    tripIntent?: { title?: string; startDate?: string | null; endDate?: string | null; currency?: string };
+    vibe?: TripVibe;
+    vibeGuide?: import('./vibe').VibeGuide;
+    tripIntent?: { title?: string; startDate?: string | null; endDate?: string | null; currency?: string; vibe?: VibeContent | null };
     [key: string]: unknown;
   };
 };

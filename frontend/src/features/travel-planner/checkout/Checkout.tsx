@@ -1,4 +1,6 @@
+import { TravelWait } from '../vibe/TravelIcon';
 import { useState } from 'react';
+import { currentIdea, destinations, savedActivities, vibeFlight } from '@/domain/travel-graph/vibe';
 import { curatedOffers } from '@/domain/travel-graph/offerSelection';
 import type { TransportChoice } from '@/domain/travel-graph/transportDecisions';
 import { formatAirportTime } from '@/domain/travel-graph/flightConnections';
@@ -57,15 +59,20 @@ type Props = {
   people: number;
   busy: boolean;
   onClose: () => void;
+  onVibe: () => void;
   onEdit: (item: CheckoutItem) => void;
   onReplace: (choice: TransportChoice) => void;
 };
 
-export function Checkout({ chat, graph, title, people, busy, onClose, onEdit, onReplace }: Props) {
+export function Checkout({ chat, graph, title, people, busy, onClose, onVibe, onEdit, onReplace }: Props) {
   const [editing, setEditing] = useState<string>();
   const alternatives = editing ? curatedOffers(graph, editing) : undefined;
   const { rows, storageError, visit, mark, skip, edit } = useCheckout(graph, chat);
   const intent = graph.extensions?.tripIntent;
+  const idea = currentIdea(graph);
+  const places = savedActivities(graph);
+  const preview = places.length ? places : idea?.activities ?? [];
+  const hasStops = destinations(graph).length > 0;
   const selected = rows.filter(r => r.item.selected);
   const sums = totals(selected.map(r => r.item));
   const estimate = sums.map(money).join(' + ') || 'Цена уточняется';
@@ -88,7 +95,16 @@ export function Checkout({ chat, graph, title, people, busy, onClose, onEdit, on
           <Dialog.Title className={css.title}>Оформление поездки</Dialog.Title>
           <div className={css.meta}><b>{title}</b>{dates && <span>{dates}</span>}{people > 0 && <span><Users size={15}/> {people} чел.</span>}</div>
           <Dialog.Description className={css.description}>Билеты и отели оформляются отдельно в новых вкладках Туту. Перед оплатой проверьте цену, наличие и число путешественников. Время местное.</Dialog.Description>
-          {busy && <p role="status">Обновляем маршрут…</p>}
+          {hasStops && <section className={css.vibe}>
+            <div>
+              <strong>Вайб поездки{idea ? ' · ' + idea.title : ''}</strong>
+              {!idea && graph.extensions?.vibe && <p>{graph.extensions.vibe.summary}</p>}
+              {preview.length > 0 && <p>{places.length ? 'Сохранено' : 'Идеи на месте'} · {preview.map(a => a.place).join(' · ')}</p>}
+              <small>Занятия не входят в стоимость поездки.</small>
+            </div>
+            <button disabled={busy} onClick={onVibe}>{marked && marked === selected.length ? 'Я на месте' : 'Чем заняться на месте'} <ArrowUpRight size={16}/></button>
+          </section>}
+          {busy && <p role="status"><TravelWait label="Обновляем маршрут" /></p>}
           <div className={css.layout}>
             <ol className={css.list}>
               {rows.map((row, i) => {
@@ -97,6 +113,7 @@ export function Checkout({ chat, graph, title, people, busy, onClose, onEdit, on
                 const Icon = item.type === 'hotel' ? BedDouble : item.mode === 'avia' ? Plane : item.mode === 'bus' ? Bus : TrainFront;
                 const type = item.type === 'hotel' ? 'Проживание' : modes[item.mode ?? ''] || 'Транспорт';
                 const destination = links[0]?.destination;
+                const match = !item.problem && item.mode === 'avia' && item.option && vibeFlight(graph, item.target, item.option);
                 return <li key={item.id} className={css.card}>
                   <div className={css.top}>
                     <div className={css.icon}><Icon size={20}/></div>
@@ -108,8 +125,9 @@ export function Checkout({ chat, graph, title, people, busy, onClose, onEdit, on
                   </div>
                   <div className={css.details}>
                     {!skipped && <Details item={item}/>}
+                    {match && <p className={css.match}>Под ваш вайб · {match} · Прямой рейс</p>}
                     {skipped ? <p>Проживание не требуется</p> : item.problem ? <p className={css.warning}>{item.problem}</p>
-                      : loading ? <p role="status">Готовим ссылку Туту…</p>
+                      : loading ? <p role="status"><TravelWait label="Готовим ссылку Туту" /></p>
                       : !links.length ? <p className={css.warning}>Ссылка недоступна. Обновите поиск или измените выбор.</p>
                       : destination === 'search' ? <p className={css.warning}>{row.note || 'Откроется поиск. Найдите выбранный билет по времени и перевозчику.'}</p>
                       : destination === 'hotel' ? <p>На Туту выберите номер и проверьте тариф.</p>
@@ -166,7 +184,7 @@ export function Checkout({ chat, graph, title, people, busy, onClose, onEdit, on
               {pending.length > 0 && <p className={css.warning}><CircleAlert size={14}/> Проверьте позиции без ссылки ({pending.length}).</p>}
               {storageError && <p role="alert">Не удалось сохранить отметки на этом устройстве.</p>}
               <div className={css.next} aria-live="polite">
-                {busy || next?.loading ? <span>Готовим оформление…</span> : next ? <>
+                {busy || next?.loading ? <span><TravelWait label="Готовим оформление" /></span> : next ? <>
                   <span>Далее · {next.item.title}</span>
                   <small className={css.mobileTotal}>{excluded ? 'По известным ценам' : 'Ориентировочно'} · {estimate}</small>
                   {linkTo(next, next.links[next.next], true)}

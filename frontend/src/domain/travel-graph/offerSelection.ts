@@ -1,5 +1,7 @@
 import type { BackendTransportEdge, BackendTransportOption, BackendTravelGraph } from './backendGraph';
 
+import { vibeFlight } from './vibe';
+
 type Offer = { edge: BackendTransportEdge; option: BackendTransportOption };
 export function curatedOffers(graph: BackendTravelGraph, stageId: string): { visible: Offer[]; labels: Record<string, string[]>; remaining: Offer[] } {
   const rejected = new Set((graph.extensions?.rejectedTransportOptions ?? []).filter(x => x.stageId === stageId).map(x => `${x.edgeId}:${x.optionId}`));
@@ -14,6 +16,8 @@ export function curatedOffers(graph: BackendTravelGraph, stageId: string): { vis
     ['Самый дешёвый', by(all.filter(x => Number.isFinite(price(x))), price)], ['Самый быстрый', by(all, duration)], ['Прямой', by(direct, price)],
     ['Удобный', by(all.filter(x => Number.isFinite(price(x)) && Number.isFinite(duration(x))), x => price(x) / (minPrice || 1) + duration(x) / (minDuration || 1))],
   ];
+  const match = by(direct.filter(x => vibeFlight(graph, stageId, x.option)), price);
+  if (match) candidates.unshift([vibeFlight(graph, stageId, match.option)!, match]);
   const labels: Record<string, string[]> = {}; const chosen = new Map<string, Offer>();
   for (const [label, offer] of candidates) if (offer) { const id = key(offer); chosen.set(id, offer); (labels[id] ??= []).push(label); }
   if (all.length <= 4) for (const offer of all) chosen.set(key(offer), offer);

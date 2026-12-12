@@ -103,6 +103,53 @@
           "type": "string",
           "maxLength": 1000,
           "description": "Compact normalized preferences that do not fit structured fields. Empty string if none."
+        },
+        "vibe": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional trip-specific mood and preferences. Null when unspecified.",
+          "additionalProperties": false,
+          "required": [
+            "summary",
+            "stated",
+            "inferred",
+            "avoid"
+          ],
+          "properties": {
+            "summary": {
+              "type": "string",
+              "maxLength": 400
+            },
+            "stated": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              }
+            },
+            "inferred": {
+              "type": "array",
+              "maxItems": 6,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              }
+            },
+            "avoid": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              }
+            }
+          }
         }
       }
     },

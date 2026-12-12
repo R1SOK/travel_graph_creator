@@ -1,5 +1,6 @@
+import { TravelIcon } from '../vibe/TravelIcon';
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
-import { BedDouble, Building2, Check, MapPin, Plane, Sparkles, X } from 'lucide-react';
+import { BedDouble, Building2, Check, MapPin, Plane, X } from 'lucide-react';
 import { useEffect } from 'react';
 import styled, { css, keyframes } from 'styled-components';
 
@@ -12,7 +13,7 @@ const iconByKind = {
   city: Building2,
   airport: Plane,
   hotel: BedDouble,
-  activity: Sparkles,
+  activity: TravelIcon,
   return: Plane,
 };
 

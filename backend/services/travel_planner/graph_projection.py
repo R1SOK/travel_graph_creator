@@ -29,6 +29,7 @@ class DraftGraphProjector:
         draft: dict[str, Any],
         source_graph: dict[str, Any],
         stream_id: UUID,
+        source_message: str | None = None,
     ) -> dict[str, Any]:
         source_nodes = {
             str(node.get("id")): node
@@ -130,6 +131,19 @@ class DraftGraphProjector:
                 "tripIntent": deepcopy(draft.get("tripIntent", {})),
             }
         )
+
+        mood = (draft.get("tripIntent") or {}).get("vibe")
+        previous_mood = (previous_draft or {}).get("tripIntent", {}).get("vibe")
+        previous_state = extensions.get("vibe")
+        if isinstance(mood, dict) and mood.get("summary", "").strip():
+            same = mood == previous_mood and isinstance(previous_state, dict)
+            extensions["vibe"] = {
+                **deepcopy(mood),
+                "status": previous_state.get("status", "suggested") if same else "suggested",
+                "sourceText": previous_state.get("sourceText", "") if same else (source_message or "")[:1000],
+            }
+        else:
+            extensions.pop("vibe", None)
 
         graph_id = source_graph.get("graphId")
         if not isinstance(graph_id, str) or not graph_id:

@@ -1,4 +1,5 @@
-import { ArrowRight, BedDouble, Building2, Check, ExternalLink, Map, MapPin, Plane, Sparkles, X } from 'lucide-react';
+import { TravelIcon } from '../vibe/TravelIcon';
+import { ArrowRight, BedDouble, Building2, Check, ExternalLink, Map, MapPin, Plane, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import styled from 'styled-components';
 
@@ -51,7 +52,7 @@ const icons = {
   city: Building2,
   airport: Plane,
   hotel: BedDouble,
-  activity: Sparkles,
+  activity: TravelIcon,
   return: Plane,
 };
 

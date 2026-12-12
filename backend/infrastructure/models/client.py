@@ -4,11 +4,11 @@ import asyncio
 import json
 import ssl
 import time
-from typing import Any
+from typing import Any, TypeVar
 from uuid import uuid4
 
 import httpx
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from contracts.travel import ChatMessage
 from domain.travel_planner.errors import (
@@ -22,6 +22,9 @@ from services.travel_planner.draft_hydrator import strip_draft_for_llm
 from infrastructure.models.prompts import build_repair_prompt, build_system_prompt
 from infrastructure.models.response_schema import build_planner_response_schema
 from settings.settings import Settings
+
+
+ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
 
 
 class GigaChatPlannerClient:
@@ -103,6 +106,12 @@ class GigaChatPlannerClient:
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"))[:50_000]
 
     async def _complete(self, messages: list[dict[str, str]]) -> PlannerTurn:
+        return await self.structured_response(messages, PlannerTurn)
+
+    async def structured_response(
+        self, messages: list[dict[str, str]], model: type[ResponseModel],
+    ) -> ResponseModel:
+        schema = build_planner_response_schema() if model is PlannerTurn else model.model_json_schema()
         threeai = self._settings.MODEL_PROVIDER == "threeai"
         token = self._settings.THREEAI_API_KEY if threeai else await self._get_access_token()
         if not token:
@@ -114,7 +123,7 @@ class GigaChatPlannerClient:
             "max_tokens": self._settings.MODEL_MAX_TOKENS,
             "response_format": {
                 "type": "json_schema",
-                "schema": build_planner_response_schema(),
+                "schema": schema,
                 "strict": True,
             },
         }
@@ -122,7 +131,8 @@ class GigaChatPlannerClient:
         if threeai:
             payload["response_format"] = {"type": "json_object"}
             payload["messages"] = [dict(message) for message in messages]
-            payload["messages"][0]["content"] += "\n\nJSON Schema полного ответа (поля tripIntent, nodes и stages находятся внутри draft):\n" + json.dumps(build_planner_response_schema(), ensure_ascii=False, separators=(",", ":"))
+            hint = " (поля tripIntent, nodes и stages находятся внутри draft)" if model is PlannerTurn else ""
+            payload["messages"][0]["content"] += f"\n\nJSON Schema полного ответа{hint}:\n" + json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
         base_url = "https://api.3ai.codes/v1" if threeai else self._settings.MODEL_BASE_URL.rstrip("/")
         response = await self._request_with_retry(
             "POST",
@@ -138,7 +148,7 @@ class GigaChatPlannerClient:
         try:
             content = response.json()["choices"][0]["message"]["content"]
             raw_turn = json.loads(content)
-            return PlannerTurn.model_validate(raw_turn)
+            return model.model_validate(raw_turn)
         except (KeyError, IndexError, TypeError, json.JSONDecodeError, ValidationError) as error:
             raise GigaChatResponseError(
                 "GigaChat returned an invalid structured planner response"

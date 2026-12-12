@@ -161,10 +161,26 @@ export function TravelGraphCanvas({ graph, planning = false, animateInitial = tr
   const bottomMargin = fitLabelLayout.margins.bottom;
   const allMarginsRef = useRef(labelLayout.margins);
   allMarginsRef.current = labelLayout.margins;
-  const fitRoute = useCallback((includePreview = false) => {
+  const latestGraph = useRef(graph);
+  latestGraph.current = graph;
+  const fitRoute = useCallback((includePreview = false, focusFirstStage = false) => {
     if (!flowInstance) return;
+    const currentGraph = latestGraph.current;
     const stableNodes = flowInstance.getNodes().filter(node => includePreview || !node.data.isPreview);
     if (stableNodes.length === 0) return;
+    // On a narrow screen, fitting a multi-city sample makes all text unreadable.
+    // Start at the first leg; the existing fit control still shows the whole route.
+    if (focusFirstStage && currentGraph?.graphId.startsWith('example_') && !currentGraph.edges.length && (canvasRef.current?.clientWidth ?? 0) < 600) {
+      const firstStage = currentGraph.stages[0];
+      const firstLeg = stableNodes.filter(node => node.id === firstStage?.fromCityNodeId || node.id === firstStage?.toCityNodeId);
+      if (firstLeg.length === 2) {
+        const firstBounds = getNodesBounds(firstLeg.map(node => ({ ...node, width: node.measured?.width ?? 158, height: node.measured?.height ?? 112 })));
+        void flowInstance.setCenter(firstBounds.x + firstBounds.width / 2, firstBounds.y + firstBounds.height / 2, {
+          zoom: 0.58, duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 300,
+        });
+        return;
+      }
+    }
     const bounds = getNodesBounds(stableNodes.map(node => ({
       ...node,
       width: node.measured?.width ?? 158,
@@ -192,7 +208,7 @@ export function TravelGraphCanvas({ graph, planning = false, animateInitial = tr
 
   useEffect(() => {
     if (!flowInstance || baselineNodeCount === 0) return;
-    const animationFrame = requestAnimationFrame(() => fitRoute());
+    const animationFrame = requestAnimationFrame(() => fitRoute(false, true));
     return () => cancelAnimationFrame(animationFrame);
   }, [fitRoute, flowInstance, graphLayoutKey, baselineMeasuredLayoutKey, baselineNodeCount]);
 
@@ -206,7 +222,7 @@ export function TravelGraphCanvas({ graph, planning = false, animateInitial = tr
       if (canvas.clientWidth === width && canvas.clientHeight === height) return;
       width = canvas.clientWidth; height = canvas.clientHeight;
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => fitRoute(), 180);
+      timer = window.setTimeout(() => fitRoute(false, true), 180);
     });
     observer.observe(canvas);
     return () => { observer.disconnect(); window.clearTimeout(timer); };

@@ -14,6 +14,12 @@ def hydrate_llm_draft(
     """
     draft = deepcopy(raw_draft)
 
+    # Older models and saved drafts may omit the optional mood field.
+    trip = draft.get("tripIntent")
+    previous_trip = (previous_draft or {}).get("tripIntent") or {}
+    if isinstance(trip, dict) and "vibe" not in trip and "vibe" in previous_trip:
+        trip["vibe"] = deepcopy(previous_trip["vibe"])
+
     # 1. schemaVersion — always fixed
     draft["schemaVersion"] = "draft-1.0.0"
 
