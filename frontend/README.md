@@ -39,3 +39,12 @@ src/
     api/
     ui/
 ```
+
+## Сквозные проверки интерфейса
+
+```bash
+npx playwright install chromium
+npm run test:e2e
+```
+
+Проверка запускает Vite и Chromium, а ответы API подставляет из тестовых данных.

@@ -286,7 +286,7 @@ const RouteMark = styled.div`
  }
   display: flex; align-items: center; justify-content: center; margin: 0 auto 30px;
   > span { display: grid; place-items: center; width: 37px; height: 37px; border: 1px solid #c9ddfa; border-radius: 50%; color: #286ce4; background: #fff; box-shadow: 0 5px 16px #2b5b9810; }
-  > .symbol { width: 56px; height: 56px; border-color: #1768e8; color: #fff; background: #1768e8; box-shadow: 0 9px 22px #1768e83b; }
+  > .symbol { width: 56px; height: 56px; border-color: var(--theme-accent); color: #fff; background: linear-gradient(135deg, var(--theme-accent), var(--theme-accent-end)); box-shadow: 0 9px 22px #1768e83b; }
 
   > i { width: 54px; border-top: 1px dashed #9abbe9; }
   @media (max-height: 700px) { margin-bottom: 16px; }
@@ -447,6 +447,7 @@ const SendButton = styled(IconButton)`
   width: 40px;
   height: 40px;
   border-radius: 12px;
+  background: linear-gradient(135deg, var(--theme-accent), var(--theme-accent-end));
   &:focus-visible { outline: 2px solid #146ff5; outline-offset: 3px; }
 `;
 const Disclaimer = styled.p`

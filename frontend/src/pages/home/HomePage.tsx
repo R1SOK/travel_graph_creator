@@ -1,5 +1,9 @@
+import { themeForGraph, themeNames, type TravelTheme } from '@/features/travel-planner/vibe/themes';
+import { inferReturnDate } from '@/domain/travel-graph/returnDate';
+import { DateCalendar } from '@/features/travel-planner/graph/DateCalendar';
 import { TravelIcon } from '@/features/travel-planner/vibe/TravelIcon';
-import { Check, ChevronRight, History, Map, MessageCircle, Plane, Plus, Search, Trash2, X } from 'lucide-react';
+import { Check, ChevronRight, History, Map as MapIcon, MessageCircle, Plane, Plus, Search, Trash2, X } from 'lucide-react';
+import { isAxiosError } from 'axios';
 import { Dialog, Popover } from 'radix-ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
@@ -17,7 +21,7 @@ import type { CheckoutItem } from '@/domain/travel-graph/checkout';
 
 import { hasRenderableRoute, isBackendTravelGraph, type BackendHotelNode, type BackendTravelGraph } from '@/domain/travel-graph/backendGraph';
 import { applyTransportDecision, refreshTransportData, type TransportChoice, type TransportDecision } from '@/domain/travel-graph/transportDecisions';
-import { orderedStages, tripProgress, visibleTripGraph } from '@/domain/travel-graph/tripProgress';
+import { activeRoute, selectRoute, selectedRouteOption, tripProgress, visibleTripGraph } from '@/domain/travel-graph/tripProgress';
 import { projectBackendGraph } from '@/domain/travel-graph/graphAdapter';
 import { setHotelChoice, type HotelChoice } from '@/domain/travel-graph/hotelDecisions';
 import { curatedOffers, moreOffers } from '@/domain/travel-graph/offerSelection';
@@ -30,13 +34,33 @@ import type { TravelChatMessage } from '@/features/travel-planner/chat/api/trave
 import { TravelGraphCanvas } from '@/features/travel-planner/graph/TravelGraphCanvas';
 import { InspectorDrawer } from '@/features/travel-planner/inspector/InspectorDrawer';
 
-type SavedChat = { id: string; title: string; messages: Required<TravelChatMessage>[]; graph?: BackendTravelGraph };
+type SavedChat = { id: string; title: string; messages: Required<TravelChatMessage>[]; graph?: BackendTravelGraph | null };
+type SavedRevision = { chat: SavedChat; revision: number };
+type ServerChat = SavedChat & { revision: number };
+const chatUrl = (id: string) => `/v1/chats/${encodeURIComponent(id)}`;
+const isConflict = (error: unknown) => isAxiosError(error) && error.response?.status === 409;
+async function saveSnapshot(chat: SavedChat, revision?: number) {
+  const { data } = await apiClient.put<{ revision: number }>(chatUrl(chat.id), {
+    title: chat.title, messages: chat.messages, graph: chat.graph ?? null, revision,
+  });
+  return data.revision;
+}
+
 const storageKey = 'travel-planner-chats-v1';
 function loadChats(): SavedChat[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(storageKey) || '[]');
     return Array.isArray(value) ? value.filter(item => item && typeof item.id === 'string' && Array.isArray(item.messages)) : [];
   } catch { return []; }
+}
+function clearLegacyChats(ids: Set<string>) {
+  try {
+    const local = loadChats();
+    const remaining = local.filter(chat => !ids.has(chat.id));
+    if (remaining.length !== local.length) localStorage.setItem(storageKey, JSON.stringify(remaining));
+  } catch {
+    // The server snapshot is already saved even if the browser blocks storage.
+  }
 }
 function newChat(): SavedChat { return { id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`, title: 'Новая поездка', messages: initialMessages }; }
 
@@ -100,14 +124,39 @@ export function HomePage() {
   const [mobileView, setMobileView] = useState<'chat' | 'route'>('chat');
   const welcomeHistoryRef = useRef<HTMLButtonElement>(null);
   const deletedChats = useRef(new Set<string>());
+  const savedRevisions = useRef(new Map<string, SavedRevision>());
+  const [conflicts, setConflicts] = useState<string[]>([]);
+  const [copyingConflict, setCopyingConflict] = useState(false);
+  const [copyError, setCopyError] = useState<string>();
+  const latestChats = useRef(chats);
+  const latestActiveId = useRef(activeId);
+  useEffect(() => {
+    latestChats.current = chats;
+    latestActiveId.current = activeId;
+  }, [chats, activeId]);
+  const blockedSaves = useRef(new Set<string>());
+  const flagConflict = (id: string) => {
+    blockedSaves.current.add(id);
+    setConflicts(current => current.includes(id) ? current : [...current, id]);
+  };
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const [selectedNode, setSelectedNode] = useState<TravelNodeData | undefined>();
   const [selectedTransport, setSelectedTransport] = useState<TransportEdgeData | undefined>();
+  const [dateStageId, setDateStageId] = useState<string>();
   const [highlightedChoice, setHighlightedChoice] = useState<TransportChoice | undefined>();
   const [pinnedPreview, setPinnedPreview] = useState<{ choice: TransportChoice; transport: TransportEdgeData }>();
   const [inspectorWidth, setInspectorWidth] = useState(0);
-  const [travelGraph, setTravelGraph] = useState<BackendTravelGraph | undefined>(() => chats[0].graph);
-  const graphRef = useRef<BackendTravelGraph | undefined>(chats[0].graph);
+  const [welcomeTheme, setWelcomeTheme] = useState<TravelTheme>('sea');
+  const [chatWidth, setChatWidth] = useState(() => Math.max(340, Math.min(420, window.innerWidth * 0.3)));
+  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
+  const chatResizeStart = useRef<{ x: number; width: number }>();
+  useEffect(() => { const update = () => setWindowWidth(window.innerWidth); window.addEventListener('resize', update); return () => window.removeEventListener('resize', update); }, []);
+  const maxChatWidth = Math.max(300, Math.min(720, windowWidth - 320));
+  const visibleChatWidth = Math.max(300, Math.min(chatWidth, maxChatWidth));
+  const resizeChat = (width: number) => setChatWidth(Math.max(300, Math.min(maxChatWidth, width)));
+
+  const [travelGraph, setTravelGraph] = useState<BackendTravelGraph | undefined>(() => chats[0].graph ?? undefined);
+  const graphRef = useRef<BackendTravelGraph | undefined>(chats[0].graph ?? undefined);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [searchNotice, setSearchNotice] = useState('');
@@ -116,16 +165,17 @@ export function HomePage() {
     let cancelled = false;
     async function restore() {
       try {
-        const { data } = await apiClient.get<SavedChat[]>('/v1/chats');
-        const existing = new Set(data.map(chat => chat.id));
-        const local = loadChats().filter(chat => !existing.has(chat.id));
-        for (const chat of local) await apiClient.put(`/v1/chats/${encodeURIComponent(chat.id)}`, { title: chat.title, messages: chat.messages.filter(message => message.content), graph: chat.graph ?? null });
-        const all = [...data, ...local];
+        const { data } = await apiClient.get<ServerChat[]>('/v1/chats');
         if (cancelled) return;
+        savedRevisions.current = new Map(data.map(chat => [chat.id, { chat, revision: chat.revision }]));
+        const local = loadChats().filter(chat => !savedRevisions.current.has(chat.id))
+          .map(chat => ({ ...chat, messages: chat.messages.filter(message => message.content) }));
+        clearLegacyChats(new Set(savedRevisions.current.keys()));
+        const all = [...data, ...local];
         const first = all.find(chat => chat.id === initialCheckout.current) ?? all[0] ?? newChat();
         if (first.id === initialCheckout.current) setMobileView('route');
         setChats(all.length ? all : [first]); setActiveId(first.id); setMessages(first.messages);
-        graphRef.current = first.graph; setTravelGraph(first.graph); setHistoryReady(true);
+        graphRef.current = first.graph ?? undefined; setTravelGraph(first.graph ?? undefined); setHistoryReady(true);
       } catch {
         if (!cancelled) {
           setStorageError(true);
@@ -138,17 +188,34 @@ export function HomePage() {
   }, []);
   useEffect(() => {
     if (!historyReady) return;
-    setChats(current => current.map(chat => chat.id === activeId ? { ...chat, messages: messages.filter(message => message.content), graph: travelGraph,
-      title: travelGraph?.extensions?.tripIntent?.title || messages.find(message => message.role === 'user')?.content.slice(0, 55) || 'Новая поездка' } : chat));
+    const visibleMessages = messages.filter(message => message.content);
+    setChats(current => {
+      const active = current.find(chat => chat.id === activeId);
+      if (!active || ((active.graph ?? undefined) === travelGraph && active.messages.length === visibleMessages.length
+        && active.messages.every((message, index) => message === visibleMessages[index]))) return current;
+      const title = travelGraph?.extensions?.tripIntent?.title || visibleMessages.find(message => message.role === 'user')?.content.slice(0, 55) || 'Новая поездка';
+      return current.map(chat => chat === active ? { ...chat, messages: visibleMessages, graph: travelGraph, title } : chat);
+    });
   }, [activeId, messages, travelGraph, historyReady]);
   useEffect(() => {
     if (!historyReady) return;
     const timer = window.setTimeout(() => {
-      const snapshot = chats;
-      saveQueue.current = saveQueue.current.catch(() => {}).then(async () => {
-        for (const chat of snapshot) if (!deletedChats.current.has(chat.id)) await apiClient.put(`/v1/chats/${encodeURIComponent(chat.id)}`, { title: chat.title, messages: chat.messages.filter(message => message.content), graph: chat.graph ?? null });
-        setStorageError(false);
-      }).catch(() => { setStorageError(true); });
+      saveQueue.current = saveQueue.current.then(async () => {
+        for (const chat of latestChats.current) {
+          const saved = savedRevisions.current.get(chat.id);
+          if (deletedChats.current.has(chat.id) || blockedSaves.current.has(chat.id) || saved?.chat === chat
+            || (!saved && !chat.graph && !chat.messages.some(message => message.role === 'user'))) continue;
+          try {
+            const revision = await saveSnapshot(chat, saved?.revision);
+            savedRevisions.current.set(chat.id, { chat, revision });
+            if (!saved) clearLegacyChats(new Set([chat.id]));
+            setStorageError(false);
+          } catch (error) {
+            if (isConflict(error)) flagConflict(chat.id);
+            else setStorageError(true);
+          }
+        }
+      });
     }, 500);
     return () => window.clearTimeout(timer);
   }, [chats, historyReady]);
@@ -156,27 +223,75 @@ export function HomePage() {
     if (searching) return;
     if (streaming) chatRef.current?.cancel();
     openVibe(undefined);
-    setActiveId(chat.id); setMessages(chat.messages); graphRef.current = chat.graph; setTravelGraph(chat.graph); setRestoredGraph(true);
+    setActiveId(chat.id); setMessages(chat.messages); graphRef.current = chat.graph ?? undefined; setTravelGraph(chat.graph ?? undefined); setRestoredGraph(true);
     setSelectedNode(undefined); setSelectedTransport(undefined); setHighlightedChoice(undefined); setPinnedPreview(undefined); setCityAction(undefined); setSearchError(''); setSearchNotice(''); setShowAviasales(false);
     window.clearTimeout(exitTimer.current); setExitingStageId(undefined);
     setPendingHotelCity(undefined);
     setAnimateEntry(false); setMobileView('chat');
   };
   const createChat = () => { const chat = newChat(); setChats(current => [chat, ...current]); openChat(chat); };
+  const saveConflictCopy = async (chat: SavedChat) => {
+    setCopyingConflict(true);
+    setCopyError(undefined);
+    try {
+      const copy = { ...newChat(), title: chat.title, messages: chat.messages, graph: chat.graph };
+      const revision = await saveSnapshot(copy);
+      savedRevisions.current.set(copy.id, { chat: copy, revision });
+      if (latestChats.current.find(item => item.id === chat.id) !== chat) {
+        setChats(current => [copy, ...current]);
+        return;
+      }
+
+      setChats(current => [copy, ...current.filter(item => item.id !== chat.id)]);
+      setConflicts(current => current.filter(id => id !== chat.id));
+      if (chat.id === latestActiveId.current) openChat(copy);
+
+      // The old ID stays blocked until queued writes can see the new baseline.
+      const response = await apiClient.get<ServerChat[]>('/v1/chats').catch(() => {
+        setStorageError(true);
+        return undefined;
+      });
+      const latest = response?.data.find(item => item.id === chat.id);
+      if (latest) {
+        savedRevisions.current.set(latest.id, { chat: latest, revision: latest.revision });
+        setChats(current => [...current, latest]);
+      }
+      if (response) setStorageError(false);
+    } catch {
+      setCopyError(chat.id);
+    } finally {
+      setCopyingConflict(false);
+    }
+  };
+  useEffect(() => {
+    for (const chat of chats) {
+      if (!conflicts.includes(chat.id) && savedRevisions.current.get(chat.id)?.chat === chat) {
+        blockedSaves.current.delete(chat.id);
+      }
+    }
+  }, [chats, conflicts]);
   const deleteChat = async (chat: SavedChat) => {
     if (!window.confirm(`Удалить поездку «${chat.title}»?`)) return;
     deletedChats.current.add(chat.id);
     try {
-      await saveQueue.current.catch(() => {});
-      await apiClient.delete(`/v1/chats/${encodeURIComponent(chat.id)}`);
-      localStorage.removeItem(checkoutKey(chat.id));
-      localStorage.setItem(storageKey, JSON.stringify(loadChats().filter(item => item.id !== chat.id)));
+      await saveQueue.current;
+      const saved = savedRevisions.current.get(chat.id);
+      if (saved) await apiClient.delete(chatUrl(chat.id), { params: { revision: saved.revision } });
+      try { localStorage.removeItem(checkoutKey(chat.id)); } catch { /* Browser storage is optional. */ }
+      clearLegacyChats(new Set([chat.id]));
       const remaining = chats.filter(item => item.id !== chat.id);
       const next = remaining[0] ?? newChat();
-      setChats(remaining.length ? remaining : [next]);
+      setChats(current => {
+        const kept = current.filter(item => item.id !== chat.id);
+        return kept.length ? kept : [next];
+      });
       if (chat.id === activeId) openChat(next);
       setStorageError(false);
-    } catch { deletedChats.current.delete(chat.id); setStorageError(true); }
+    } catch (error) {
+      deletedChats.current.delete(chat.id);
+      if (isConflict(error)) flagConflict(chat.id);
+      else setStorageError(true);
+    }
   };
   const setGraph = useCallback((graph: BackendTravelGraph) => { graphRef.current = graph; setTravelGraph(graph); }, []);
   const openPreparedTrip = (idea: ExampleTripIdea, createNew = false) => {
@@ -234,6 +349,11 @@ export function HomePage() {
     setCityActionText(''); setCityAction({ cityId, name: city.name });
   }, []);
   const search = useCallback(async (graph: BackendTravelGraph, kind: 'transport' | 'hotels', cityId?: string, hotelPage = 1) => {
+    const route = activeRoute(graph);
+    if (route.pending || (cityId && !route.cityIds.has(cityId))) {
+      setSearchNotice(route.pending ? 'Сначала выберите ветку маршрута.' : 'Город вне выбранной ветки маршрута.');
+      return;
+    }
     lastSearch.current = { kind, cityId, hotelPage };
     setSearching(true); setSearchError(''); setSearchNotice('');
     try {
@@ -249,7 +369,8 @@ export function HomePage() {
         } else if (kind === 'hotels' && hotelPage > 1 && data.nodes.filter(node => node.type === 'hotel' && node.parentCityId === cityId).length <= graph.nodes.filter(node => node.type === 'hotel' && node.parentCityId === cityId).length) {
           setSearchNotice('Больше вариантов проживания не найдено.');
         } else if (kind === 'transport') {
-          const stageId = tripProgress(data).stages[tripProgress(data).nextIndex]?.id;
+          const progress = tripProgress(data);
+          const stageId = progress.stages[progress.nextIndex]?.id;
           const warningBefore = graph.meta?.warnings?.filter(warning => warning.code === 'tutu_provider_unavailable' && warning.entityId === stageId).length ?? 0;
           const warningAfter = data.meta?.warnings?.filter(warning => warning.code === 'tutu_provider_unavailable' && warning.entityId === stageId).length ?? 0;
           if (warningAfter > warningBefore) setSearchError('Поиск временно недоступен. Попробуйте ещё раз.');
@@ -260,9 +381,25 @@ export function HomePage() {
       if (graphRef.current === graph) setSearchError('Не удалось выполнить поиск. Попробуйте ещё раз.');
     } finally { setSearching(false); }
   }, [setGraph]);
+  useEffect(() => {
+    if (!travelGraph || searching || streaming) return;
+    const next = inferReturnDate(travelGraph);
+    if (next === travelGraph) return;
+    setGraph(next);
+    const progress = tripProgress(next);
+    const stage = progress.stages[progress.nextIndex];
+    if (progress.selectedCount > 0 && stage?.id === next.extensions?.inferredReturnStageId && !next.edges.some(edge => edge.stageId === stage.id)) {
+      void search(next, 'transport');
+    }
+  }, [travelGraph, searching, streaming, search, setGraph]);
   const handleHotelSearch = useCallback((cityId: string) => {
     const graph = graphRef.current;
     if (!graph || searching || streaming) return;
+    const route = activeRoute(graph);
+    if (route.pending || !route.cityIds.has(cityId)) {
+      setSearchNotice(route.pending ? 'Сначала выберите ветку маршрута.' : 'Город вне выбранной ветки маршрута.');
+      return;
+    }
     const prepared = prepareHotelSearch(graph, cityId);
     if (!prepared) return;
     const cityNode = projectBackendGraph(graph).nodes.find(node => node.id === cityId)?.data;
@@ -279,6 +416,8 @@ export function HomePage() {
   }, [searching, streaming, search, setGraph]);
   useEffect(() => {
     if (!pendingHotelCity || streaming || searching || !travelGraph) return;
+    const route = activeRoute(travelGraph);
+    if (route.pending || !route.cityIds.has(pendingHotelCity)) return;
     const prepared = prepareHotelSearch(travelGraph, pendingHotelCity);
     if (!prepared || prepared.missing.length) return;
     setPendingHotelCity(undefined);
@@ -288,6 +427,8 @@ export function HomePage() {
   const handleDecision = useCallback((choice: TransportChoice, decision: TransportDecision) => {
     const current = graphRef.current;
     if (!current || searching) return;
+    const route = activeRoute(current);
+    if (!route.stages.some(stage => stage.id === choice.stageId)) return;
     let next = applyTransportDecision(current, choice, decision);
     if (next === current) return;
     window.clearTimeout(exitTimer.current);
@@ -298,14 +439,16 @@ export function HomePage() {
     const oldChoice = current.selections.transport.find(item => item.stageId === choice.stageId);
     const changed = oldChoice && (decision !== 'confirm' || oldChoice.optionId !== choice.optionId || oldChoice.edgeId !== choice.edgeId);
     if (changed) {
-      const stages = orderedStages(current);
+      const stages = route.stages;
       const index = stages.findIndex(stage => stage.id === choice.stageId);
       const later = new Set(stages.slice(index + 1).map(stage => stage.id));
-      next = { ...next, nodes: next.nodes.filter(node => node.type !== 'hotel'),
+      next = { ...next, nodes: next.nodes.filter(node => node.type !== 'hotel' || !route.cityIds.has(node.parentCityId)),
         edges: next.edges.filter(edge => !later.has(edge.stageId)),
         extensions: { ...next.extensions, aviasalesPrices: Object.fromEntries(Object.entries(next.extensions?.aviasalesPrices ?? {}).filter(([stageId]) => !later.has(stageId))) },
-        selections: { transport: next.selections.transport.filter(item => !later.has(item.stageId)), hotels: [] } };
+        selections: { ...next.selections, transport: next.selections.transport.filter(item => !later.has(item.stageId)),
+          hotels: next.selections.hotels.filter(item => !route.cityIds.has(item.cityNodeId)) } };
     }
+    next = inferReturnDate(next);
     setGraph(next);
     if (decision === 'confirm' && tripProgress(next).nextIndex >= 0) void search(next, 'transport');
     if (decision === 'reject') {
@@ -319,6 +462,7 @@ export function HomePage() {
   const handleHotelDecision = useCallback((choice: HotelChoice, selected: boolean) => {
     const graph = graphRef.current;
     if (!graph || searching) return;
+    if (!activeRoute(graph).cityIds.has(choice.cityNodeId)) return;
     setGraph(setHotelChoice(graph, choice, selected));
     setSelectedNode(current => current?.hotelChoice?.hotelNodeId === choice.hotelNodeId
       ? { ...current, status: selected ? 'selected' : 'candidate' } : current);
@@ -326,6 +470,7 @@ export function HomePage() {
   const loadMoreOffers = useCallback((stageId: string, similar?: TransportChoice) => {
     const graph = graphRef.current;
     if (!graph || searching) return;
+    if (!activeRoute(graph).stages.some(stage => stage.id === stageId)) return;
     const before = curatedOffers(graph, stageId);
     const ids = moreOffers(graph, stageId, similar);
     if (ids.length <= before.visible.length) { setSearchNotice(similar ? 'Похожих вариантов среди загруженных больше нет.' : 'Больше загруженных вариантов нет.'); return; }
@@ -336,21 +481,25 @@ export function HomePage() {
   const tripIntent = travelGraph?.extensions?.tripIntent;
   const travellers = travelGraph?.tripContext;
   const travellerCount = (travellers?.adults ?? 0) + (travellers?.children ?? 0) + (travellers?.infants ?? 0);
+  const progress = useMemo(() => travelGraph && tripProgress(travelGraph), [travelGraph]);
+  const routeGroups = travelGraph?.extensions?.routeChoiceGroups ?? [];
   const cityCount = new Set(
     travelGraph?.nodes
       .filter(node => node.type === 'city')
+      .filter(node => progress?.pending || progress?.cityIds.has(node.id))
       .map(node => `${node.name.trim().toLocaleLowerCase('ru-RU')}:${node.country ?? ''}`),
   ).size;
   const dateLabel = [tripIntent?.startDate, tripIntent?.endDate].filter(Boolean).join(' — ');
   const title = tripIntent?.title || (travelGraph ? 'Ваше путешествие' : 'Новое путешествие');
-  const nextStage = travelGraph && tripProgress(travelGraph).stages[tripProgress(travelGraph).nextIndex];
+  const nextStage = progress && progress.stages[progress.nextIndex];
   const subtitle = travelGraph
     ? [dateLabel, travellerCount ? `${travellerCount} чел.` : undefined].filter(Boolean).join(' · ')
     : 'Опишите поездку в чате — маршрут появится здесь';
-  const aviasales = Object.entries(travelGraph?.extensions?.aviasalesPrices ?? {});
+  const aviasales = Object.entries(travelGraph?.extensions?.aviasalesPrices ?? {})
+    .filter(([id]) => progress?.stages.some(stage => stage.id === id));
   const visibleGraph = useMemo(() => travelGraph ? visibleTripGraph(travelGraph) : undefined, [travelGraph]);
   const handleNodeSelect = useCallback((node: TravelNodeData) => { setSelectedNode(node); setSelectedTransport(undefined); setHighlightedChoice(undefined); setPinnedPreview(undefined); }, []);
-  const handleEdgeSelect = useCallback((transport: TransportEdgeData) => { setSelectedTransport(transport); setSelectedNode(undefined); setHighlightedChoice(undefined); setPinnedPreview(undefined); }, []);
+  const handleEdgeSelect = useCallback((transport: TransportEdgeData) => { const stage = graphRef.current?.stages.find(item => item.id === transport.stageId); if (stage && !stage.departureDate) { setDateStageId(stage.id); return; } setSelectedTransport(transport); setSelectedNode(undefined); setHighlightedChoice(undefined); setPinnedPreview(undefined); }, []);
   function editCheckoutItem(item: CheckoutItem) {
     if (!travelGraph) return;
     closeCheckout();
@@ -374,13 +523,26 @@ export function HomePage() {
     const next = { ...travelGraph, selections: { ...travelGraph.selections,
       transport: travelGraph.selections.transport.filter(t => t.stageId !== item.target) } };
     if (item.selected) setGraph(next);
-    const stage = orderedStages(next)[tripProgress(next).nextIndex];
+    const nextProgress = tripProgress(next);
+    const stage = nextProgress.stages[nextProgress.nextIndex];
     if (stage?.id !== item.target) setSearchNotice('Сначала выберите билет на предыдущем этапе.');
     else if (!stage.departureDate) {
       setMobileView('chat');
       setMessages(current => [...current, { id: 'checkout-date-' + Date.now(), role: 'assistant',
         content: '[ВОПРОС] Когда вы планируете отправиться по маршруту «' + item.title + '»?' }]);
     } else void search(next, 'transport');
+  }
+  function changeRoute(groupId: string, optionId: string | null) {
+    const current = graphRef.current;
+    if (!current || searching || streaming) return;
+    const next = selectRoute(current, groupId, optionId);
+    if (next === current) return;
+    setGraph(next);
+    if (checkoutOpen) closeCheckout();
+    setSelectedNode(undefined); setSelectedTransport(undefined);
+    setHighlightedChoice(undefined); setPinnedPreview(undefined); setCityAction(undefined);
+    setPendingHotelCity(undefined); setExitingStageId(undefined); setShowAviasales(false);
+    setSearchError(''); setSearchNotice('');
   }
   const selectedInInspectorStage = visibleGraph?.selections.transport.find(choice => choice.stageId === selectedTransport?.choice?.stageId && choice.edgeId === selectedTransport.choice.edgeId);
   const inspectedChoice = selectedInInspectorStage ?? selectedTransport?.choice;
@@ -394,7 +556,7 @@ export function HomePage() {
     ? projectBackendGraph(visibleGraph).nodes.find(node => node.id === selectedNode.nodeId)?.data
     : undefined;
   const inspectedCityId = ['city', 'origin'].includes((currentNode ?? selectedNode)?.kind ?? '') ? (currentNode ?? selectedNode)?.nodeId : undefined;
-  const cityHotels = travelGraph?.nodes.filter((node): node is BackendHotelNode => node.type === 'hotel' && node.parentCityId === inspectedCityId) ?? [];
+  const cityHotels = visibleGraph?.nodes.filter((node): node is BackendHotelNode => node.type === 'hotel' && node.parentCityId === inspectedCityId) ?? [];
   const hotelPage = inspectedCityId ? travelGraph?.extensions?.hotelSearchPages?.[inspectedCityId] : undefined;
   const activeChat = chats.find(chat => chat.id === activeId);
   const savedCount = travelGraph ? savedActivities(travelGraph).length : 0;
@@ -421,18 +583,33 @@ export function HomePage() {
     setPinnedPreview(undefined);
   };
 
+  const colorTheme = travelGraph ? themeForGraph(travelGraph) : welcomeTheme;
+  const themePicker = <ThemePicker><span>Цвет</span><select aria-label="Цветовая тема поездки" disabled={streaming || searching} value={colorTheme} onChange={event => {
+    const theme = event.target.value as TravelTheme;
+    if (travelGraph) setGraph({ ...travelGraph, extensions: { ...travelGraph.extensions, colorTheme: theme } });
+    else setWelcomeTheme(theme);
+  }}>{Object.entries(themeNames).map(([id, name]) => <option value={id} key={id}>{name}</option>)}</select></ThemePicker>;
+
   return (
-    <AppShell>
+    <AppShell $chatWidth={visibleChatWidth} data-travel-theme={colorTheme}>
+      {conflicts.length > 0 && <SaveConflict role="alert">
+        {chats.filter(chat => conflicts.includes(chat.id)).map(chat => <div key={chat.id}>
+          <span>«{chat.title}» изменилась в другой вкладке. Ваши правки пока остаются в этой вкладке.</span>
+          {copyError === chat.id && <span>Не удалось сохранить копию. Попробуйте ещё раз.</span>}
+          <button type="button" disabled={streaming || searching || copyingConflict} onClick={() => void saveConflictCopy(chat)}>{copyingConflict ? 'Сохраняем…' : 'Сохранить копию'}</button>
+        </div>)}
+      </SaveConflict>}
       {isCentered && <WelcomeBackdrop aria-hidden="true"><div className="orbit orbit-one" /><div className="orbit orbit-two" /></WelcomeBackdrop>}
       {isCentered && <WelcomeHeader>
+        {themePicker}
         {!isWelcome && <button type="button" disabled={!historyReady || searching} onClick={createChat}><Plus size={17} aria-hidden="true" /> Новая поездка</button>}
         <button ref={welcomeHistoryRef} type="button" disabled={!historyReady || searching} onClick={() => setHistoryOpen(true)}><History size={17} aria-hidden="true" /> <span>Мои поездки</span></button>
       </WelcomeHeader>}
       {!isCentered && <MobileTabs aria-label="Разделы путешествия">
         <button type="button" aria-pressed={mobileView === 'chat'} onClick={() => setMobileView('chat')}><MessageCircle size={17} aria-hidden="true" /> Чат</button>
-        <button type="button" aria-pressed={mobileView === 'route'} onClick={() => setMobileView('route')}><Map size={17} aria-hidden="true" /> Маршрут{travelGraph && <i aria-hidden="true" />}</button>
+        <button type="button" aria-pressed={mobileView === 'route'} onClick={() => setMobileView('route')}><MapIcon size={17} aria-hidden="true" /> Маршрут{travelGraph && <i aria-hidden="true" />}</button>
       </MobileTabs>}
-      <Sidebar $welcome={isCentered} $animate={animateEntry} $mobileView={mobileView}><ChatHistory $welcome={isCentered} aria-hidden={isCentered}>
+      <Sidebar id="travel-chat-panel" $welcome={isCentered} $animate={animateEntry} $mobileView={mobileView}><ChatHistory $welcome={isCentered} aria-hidden={isCentered}>
         <HistoryHeading><span>ВАШИ ПОЕЗДКИ</span><button aria-label="Новая поездка" title="Новая поездка" disabled={!historyReady || streaming || searching} onClick={createChat}><Plus size={18} /></button></HistoryHeading>
         <Dialog.Root open={historyOpen} onOpenChange={open => { setHistoryOpen(open); if (!open) setHistoryQuery(''); }}>
           <Dialog.Trigger asChild><HistoryTrigger disabled={!historyReady || streaming || searching}><span className="history-icon"><History size={17} /></span><span className="history-current"><small>История поездок</small><strong>{activeChat?.title || 'Новая поездка'}</strong></span><ChevronRight size={16} aria-hidden="true" /></HistoryTrigger></Dialog.Trigger>
@@ -453,7 +630,7 @@ export function HomePage() {
                       setHistoryQuery('');
                       openVibe({ tab: 'local', saved: true });
                     }}><TravelIcon size={15}/>{saved}</button>}
-                    <button type="button" aria-label={`Удалить поездку ${chat.title}`} title="Удалить поездку" onClick={() => void deleteChat(chat)} style={{ border: 0, background: "transparent", color: "#718096", cursor: "pointer", padding: 10 }}><Trash2 size={17} /></button></div>;
+                    <button type="button" disabled={blockedSaves.current.has(chat.id)} aria-label={`Удалить поездку ${chat.title}`} title="Удалить поездку" onClick={() => void deleteChat(chat)} style={{ border: 0, background: "transparent", color: "#718096", cursor: "pointer", padding: 10 }}><Trash2 size={17} /></button></div>;
                 })}
               </HistoryList>
               <HistoryDialogFooter><button onClick={() => { createChat(); setHistoryOpen(false); setHistoryQuery(''); }}><Plus size={17} /> Новая поездка</button></HistoryDialogFooter>
@@ -467,11 +644,17 @@ export function HomePage() {
       }} onVibeEdit={(content: VibeContent) => {
         const graph = graphRef.current;
         if (graph && !streaming && !searching) setGraph(editTripVibe(graph, content));
-      }} centered={isCentered} welcome={isWelcome} disabled={!historyReady || searching} /></Sidebar>
+      }} centered={isCentered} welcome={isWelcome} disabled={!historyReady || searching} />
+        {!isCentered && <ChatResizeHandle role="separator" tabIndex={0} aria-label="Изменить ширину чата" aria-controls="travel-chat-panel" aria-orientation="vertical" aria-valuemin={300} aria-valuemax={maxChatWidth} aria-valuenow={Math.round(visibleChatWidth)}
+          onPointerDown={event => { if (event.button !== 0) return; event.preventDefault(); event.currentTarget.focus(); chatResizeStart.current = { x: event.clientX, width: visibleChatWidth }; event.currentTarget.setPointerCapture(event.pointerId); }}
+          onPointerMove={event => { if (chatResizeStart.current) resizeChat(chatResizeStart.current.width + event.clientX - chatResizeStart.current.x); }}
+          onPointerUp={() => { chatResizeStart.current = undefined; }} onPointerCancel={() => { chatResizeStart.current = undefined; }} onLostPointerCapture={() => { chatResizeStart.current = undefined; }}
+          onKeyDown={event => { const step = event.shiftKey ? 48 : 16; if (event.key === 'ArrowLeft') resizeChat(visibleChatWidth - step); else if (event.key === 'ArrowRight') resizeChat(visibleChatWidth + step); else if (event.key === 'Home') resizeChat(300); else if (event.key === 'End') resizeChat(maxChatWidth); else return; event.preventDefault(); }} />}
+      </Sidebar>
       <Workspace $welcome={isCentered} $mobileView={mobileView}>
         <Topbar>
           <TitleBlock><h1>{title}</h1><span>{subtitle}</span></TitleBlock>
-          <button className={vibeCss.launch} onClick={showLocal} disabled={streaming || searching}><TravelIcon size={16}/> Вайб{savedCount ? ' · ' + savedCount : ''}</button>
+          <div className="topbar-actions">{themePicker}<button className={vibeCss.launch} onClick={showLocal} disabled={streaming || searching}><TravelIcon size={16}/> Вайб{savedCount ? ' · ' + savedCount : ''}</button></div>
         </Topbar>
         {(streaming || searching) && <WorkStatus $hasGraph={Boolean(travelGraph)} role="status" aria-live="polite"><span className="flight" aria-hidden="true"><i /><Plane size={20} /></span><span>{searching ? 'Ищем варианты поездки' : 'Планируем маршрут'}</span></WorkStatus>}
         <TravelGraphCanvas
@@ -537,26 +720,62 @@ export function HomePage() {
         {travelGraph && <TripBar $inspectorWidth={inspectorWidth}>
           <span>{dateLabel || 'Даты не указаны'}{travellerCount ? ` · ${travellerCount} чел.` : ''}</span><i />
           <span>{cityCount} городов</span><i />
-          <b>Выбрано {new Set(travelGraph.selections.transport.map(selection => selection.stageId)).size} из {travelGraph.stages.length} этапов</b>
-          {(travelGraph.stages.length > 0 || travelGraph.nodes.some(n => n.type === 'hotel')) && <button ref={checkoutButton} onClick={() => {
+          {routeGroups.length > 0 && <RouteChoices>
+            {routeGroups.map((group, index) => {
+              const selected = selectedRouteOption(travelGraph, group.id);
+              return <label key={group.id}>
+                {group.label || `Ветка маршрута ${routeGroups.length > 1 ? index + 1 : ''}`.trim()}
+                <select value={selected === undefined ? '' : selected === null ? 'skip' : `option:${selected}`}
+                  disabled={searching || streaming} onChange={event => {
+                    const value = event.currentTarget.value;
+                    changeRoute(group.id, value === 'skip' ? null : value.slice('option:'.length));
+                  }}>
+                  <option value="" disabled>Выберите ветку</option>
+                  {group.options.map((option, optionIndex) => <option key={option.id} value={`option:${option.id}`}
+                    disabled={!option.stageIds.every(id => travelGraph.stages.some(stage => stage.id === id))}>
+                    {option.label || `Вариант ${optionIndex + 1}`}
+                  </option>)}
+                  {group.required === false && <option value="skip">Пропустить эту часть</option>}
+                </select>
+              </label>;
+            })}
+          </RouteChoices>}
+          {progress?.pending
+            ? <b role="status">{progress.conflict ? 'Эти ветки несовместимы. Измените один из вариантов.' : 'Выберите ветку для поиска и оформления'}</b>
+            : <b>Выбрано {progress?.selectedCount ?? 0} из {progress?.stages.length ?? 0} этапов</b>}
+          {!progress?.pending && ((progress?.stages.length ?? 0) > 0 || visibleGraph?.nodes.some(n => n.type === 'hotel')) && <button ref={checkoutButton} onClick={() => {
             const next = new URLSearchParams(params);
             next.set('checkout', activeId);
             setParams(next);
           }}>Перейти к оформлению</button>}
           {searching && <span role="status">Ищем варианты…</span>}
-          {travelGraph.meta?.warnings?.some(warning => warning.code === 'aviasales_provider_unavailable') && <span role="status">Aviasales временно недоступен</span>}
+          {travelGraph.meta?.warnings?.some(warning => warning.code === 'aviasales_provider_unavailable' && progress?.stages.some(stage => stage.id === warning.entityId)) && <span role="status">Aviasales временно недоступен</span>}
           {!searching && searchNotice && <span role="status">{searchNotice}</span>}
           {!searching && nextStage && travelGraph.edges.some(edge => edge.stageId === nextStage.id && (edge.sourceMeta?.partial || edge.sourceMeta?.hasMore)) && <span role="status">Показана часть предложений: не все страницы загружены</span>}
           {!searching && searchError && <><span role="alert">{searchError}</span><button onClick={() => void search(travelGraph, lastSearch.current.kind, lastSearch.current.cityId, lastSearch.current.hotelPage)}>Повторить</button></>}
           {aviasales.length > 0 && <button onClick={() => setShowAviasales(open => !open)}>Цены Aviasales</button>}
           {!searching && !streaming && nextStage && curatedOffers(travelGraph, nextStage.id).remaining.length > 0 && <button onClick={() => loadMoreOffers(nextStage.id)}>Загрузить ещё варианты</button>}
           {!searching && !streaming && nextStage && travelGraph.edges.some(edge => edge.stageId === nextStage.id && edge.options.length > 0) && <button onClick={() => void search(travelGraph, 'transport')}>Обновить варианты</button>}
-          {!searching && !streaming && nextStage && !travelGraph.edges.some(edge => edge.stageId === nextStage.id) && (nextStage.departureDate ? <button onClick={() => void search(travelGraph, 'transport')}>Искать следующий этап</button> : <><span role="status">Для поиска нужна дата отправления</span><button onClick={() => { setMobileView('chat'); setMessages(current => [...current, { id: `date-clarification-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`, role: 'assistant', content: 'Чтобы найти билеты, нужна дата.\n[ВОПРОС] Когда вы планируете отправиться?' }]); }}>Указать дату</button></>)}
+          {!searching && !streaming && nextStage && !travelGraph.edges.some(edge => edge.stageId === nextStage.id) && (nextStage.departureDate ? <button onClick={() => void search(travelGraph, 'transport')}>Искать следующий этап</button> : <><span role="status">Для поиска нужна дата отправления</span><button className="date-needed" onClick={() => setDateStageId(nextStage.id)}>Указать дату</button></>)}
         </TripBar>}
-        {checkoutOpen && travelGraph && <Checkout onVibe={showLocal} key={'checkout-' + activeId} chat={activeId} graph={travelGraph}
+        {checkoutOpen && travelGraph && visibleGraph && !progress?.pending && <Checkout onVibe={showLocal} key={'checkout-' + activeId} chat={activeId} graph={visibleGraph}
           title={title} people={travellerCount} busy={searching || streaming} onClose={closeCheckout} onEdit={editCheckoutItem}
           onReplace={choice => setGraph(applyTransportDecision(travelGraph, choice, 'confirm'))} />}
       </Workspace>
+      {dateStageId && travelGraph && <DateCalendar title={travelGraph.stages.find(stage => stage.id === dateStageId)?.label || 'Дата отправления'} onClose={() => setDateStageId(undefined)} onSelect={date => {
+        const graph = graphRef.current;
+        if (!graph) return;
+        const draft = graph.extensions?.planningDraft;
+        const planningDraft = draft && typeof draft === 'object' && !Array.isArray(draft) ? draft as Record<string, unknown> : undefined;
+        const draftStages = planningDraft?.stages;
+        const next = { ...graph, stages: graph.stages.map(stage => stage.id === dateStageId ? { ...stage, departureDate: date } : stage),
+          edges: graph.edges.filter(edge => edge.stageId !== dateStageId),
+          selections: { ...graph.selections, transport: graph.selections.transport.filter(item => item.stageId !== dateStageId) },
+          extensions: { ...graph.extensions, ...(planningDraft && Array.isArray(draftStages) ? { planningDraft: { ...planningDraft, stages: draftStages.map(stage => stage && typeof stage === 'object' && stage.id === dateStageId ? { ...stage, departureDate: date } : stage) } } : {}) } };
+        const dated = inferReturnDate(next);
+        setGraph(dated); setDateStageId(undefined); setSelectedTransport(undefined);
+        if (tripProgress(dated).stages[tripProgress(dated).nextIndex]?.id === dateStageId) void search(dated, 'transport');
+      }} />}
       {vibeOptions && <VibeDialog options={vibeOptions} graph={travelGraph} key={activeId}
         busy={searching || streaming} context={vibeContext(travelGraph, messages.filter(m => m.role === 'user').map(m => m.content))}
         onClose={() => openVibe(undefined)}
@@ -590,16 +809,36 @@ export function HomePage() {
   );
 }
 
-const AppShell = styled.main`
+const SaveConflict = styled.div`
+  position: absolute;
+  z-index: 20;
+  top: 8px;
+  inset-inline: max(8px, calc((100% - 560px) / 2));
+  padding: 12px;
+  border: 1px solid #ca9b56;
+  border-radius: 10px;
+  color: #573715;
+  background: #fff3df;
+  font-size: 13px;
+  > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  button { padding: 5px 8px; border: 1px solid currentColor; border-radius: 6px; background: white; color: inherit; }
+`;
+const AppShell = styled.main<{ $chatWidth: number }>`
   @media (prefers-reduced-motion: no-preference) {
     @keyframes settle-bar { from { opacity: 0; translate: 0 6px; } }
     header button, nav button, footer button { transition: transform 200ms cubic-bezier(.2,.8,.2,1); }
     header button:active, nav button:active, footer button:active { transform: scale(.97); }
     nav button[aria-pressed=true], footer button, footer [role=status] { animation: settle-bar 240ms cubic-bezier(.2,.8,.2,1); }
   }
+  --theme-accent: #116ce8; --theme-accent-end: #00bfae; --theme-ink: #153b55;
+  --theme-background: linear-gradient(125deg,#d9f9ff 0%,#d1fff1 48%,#fff0cc 100%);
+  &[data-travel-theme='sunset'] { --theme-accent: #c52b54; --theme-accent-end: #ed791e; --theme-ink: #472946; --theme-background: radial-gradient(ellipse at 91% 8%,rgba(255,131,45,.58),transparent 59%),radial-gradient(ellipse at 12% 90%,rgba(255,75,111,.34),transparent 58%),linear-gradient(145deg,#ffe6d0,#ffd5e1 65%,#eee1ff); }
+  &[data-travel-theme='snow'] { --theme-accent: #175ad4; --theme-accent-end: #23a9e8; --theme-ink: #12385b; --theme-background: radial-gradient(ellipse at 90% 8%,#3aacf45c,transparent 58%),linear-gradient(130deg,#d9efff,#e6f8ff 48%,#fff); }
+  &[data-travel-theme='forest'] { --theme-accent: #176f49; --theme-accent-end: #52a848; --theme-ink: #173d30; --theme-background: radial-gradient(ellipse at 12% 10%,#48b66957,transparent 57%),radial-gradient(ellipse at 95% 85%,#ebb94c3b,transparent 56%),linear-gradient(135deg,#e1f4dd,#f5fae7); }
+  &[data-travel-theme='citrus'] { --theme-accent: #c4471c; --theme-accent-end: #f4a51c; --theme-ink: #40342c; --theme-background: linear-gradient(155deg,#ffe5a0,#fff1c8 50%,#ffd3b8); }
   position: relative;
   display: grid;
-  grid-template-columns: clamp(340px, 30vw, 420px) minmax(0, 1fr);
+  grid-template-columns: ${props => props.$chatWidth}px minmax(0, 1fr);
   height: 100dvh;
   min-height: 0;
   overflow: hidden;
@@ -609,7 +848,7 @@ const AppShell = styled.main`
 `;
 const WelcomeBackdrop = styled.div`
   position: absolute; inset: 0; overflow: hidden; pointer-events: none;
-  background: radial-gradient(ellipse at 50% 108%, #dcecff 0, transparent 56%), linear-gradient(180deg, #f8fbff 0%, #f5f9ff 100%);
+  background: var(--theme-background);
   &::before { position: absolute; inset: 0; content: ''; opacity: .5; background-image: radial-gradient(#bdcfe7 1px, transparent 1px); background-size: 30px 30px; mask-image: radial-gradient(ellipse at center, transparent 15%, #000 100%); }
   .orbit { position: absolute; width: min(68vw, 850px); height: min(68vw, 850px); border: 1px solid #dce9f8; border-radius: 50%; }
   @media (prefers-reduced-motion: no-preference) {
@@ -619,6 +858,12 @@ const WelcomeBackdrop = styled.div`
   }
   .orbit-one { left: -28%; top: -33%; }
   .orbit-two { right: -27%; bottom: -47%; }
+`;
+const ThemePicker = styled.label`
+  display: inline-flex; align-items: center; gap: 7px; color: var(--theme-ink); font-size: 12px; font-weight: 700;
+  select { max-width: 175px; min-height: 36px; border: 1px solid #ffffff; border-radius: 10px; padding: 6px 8px; background: #fffffff0; color: var(--theme-ink); font: inherit; cursor: pointer; }
+  select:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: 2px; }
+  @media (max-width: 760px) { span { display: none; } select { max-width: 145px; } }
 `;
 const WelcomeHeader = styled.header`
   position: absolute; z-index: 5; top: 0; right: 0; left: 0; display: flex; align-items: center; justify-content: flex-end; gap: 16px; padding: 22px 30px; color: #283d59; font-size: 13px;
@@ -648,6 +893,13 @@ const Sidebar = styled.div<{ $welcome: boolean; $animate: boolean; $mobileView: 
   @media (max-width: 760px) {
     position: absolute; inset: ${({ $welcome }) => $welcome ? '0' : '56px 0 0'}; display: ${({ $welcome, $mobileView }) => !$welcome && $mobileView === 'route' ? 'none' : 'flex'}; border: 0; transform: none;
   }
+`;
+const ChatResizeHandle = styled.div`
+  position: absolute; z-index: 9; right: -10px; top: 50%; width: 20px; height: 72px; display: grid; place-items: center; transform: translateY(-50%); border-radius: 10px; cursor: col-resize; touch-action: none;
+  &::after { content: ''; width: 4px; height: 28px; border-radius: 4px; background: #b6c8df; transition: background 160ms; }
+  &:hover::after, &:focus-visible::after { background: #146ff5; }
+  &:focus-visible { outline: 2px solid #146ff5; outline-offset: 2px; }
+  @media (max-width: 760px) { display: none; }
 `;
 const ChatHistory = styled.div<{ $welcome: boolean }>`
   display: ${({ $welcome }) => $welcome ? 'none' : 'grid'}; gap: 8px; padding: 14px 14px 0;
@@ -740,6 +992,7 @@ const CityActionPopup = styled(Popover.Content)`
   textarea:focus-visible, button:focus-visible { outline: 2px solid #146ff5; outline-offset: 2px; }
 `;
 const Topbar = styled.header`
+  .topbar-actions { display: flex; align-items: center; gap: 8px; }
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -756,10 +1009,24 @@ const TitleBlock = styled.div`
   h1 { margin: 0; font-size: 18px; letter-spacing: -0.02em; }
   span { display: block; margin-top: 4px; color: #8590a1; font-size: 11px; }
 `;
+const RouteChoices = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  label { display: grid; gap: 4px; min-width: 0; color: #27354a; }
+  select { max-width: 100%; padding: 6px; border: 1px solid #c5ccd6; border-radius: 6px; background: white; color: inherit; font: inherit; }
+`;
 const TripBar = styled.footer<{ $inspectorWidth: number }>`
   position: absolute; z-index: 20; bottom: 16px; left: 12px; right: ${props => props.$inspectorWidth ? props.$inspectorWidth + 36 : 12}px; width: max-content; max-width: calc(100% - ${props => props.$inspectorWidth ? props.$inspectorWidth + 48 : 24}px); margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; padding: 7px 8px 7px 15px; border: 1px solid #e2e7ed; border-radius: 13px; color: #647186; background: rgba(255,255,255,.96); box-shadow: 0 10px 26px rgba(45, 62, 87, .13); font-size: 11px;
   i { width: 3px; height: 3px; border-radius: 50%; background: #c5ccd6; } b { color: #27354a; white-space: nowrap; }
-  button { border: 0; border-radius: 8px; padding: 9px 12px; background: #146ff5; color: white; font: inherit; cursor: pointer; white-space: nowrap; }
+  button { border: 0; border-radius: 8px; padding: 9px 12px; background: linear-gradient(120deg, var(--theme-accent), var(--theme-accent-end)); color: white; font: inherit; cursor: pointer; white-space: nowrap; }
+  .date-needed { position: relative; font-weight: 700; box-shadow: 0 0 0 2px #146ff538; }
+  .date-needed::after { content: ''; position: absolute; inset: -4px; border: 2px solid #146ff5; border-radius: 11px; opacity: .45; pointer-events: none; }
+  @media (prefers-reduced-motion: no-preference) {
+    .date-needed::after { animation: date-pulse 1.8s cubic-bezier(.4, 0, .2, 1) infinite; }
+    @keyframes date-pulse { 0%, 100% { opacity: .35; transform: scale(1); } 50% { opacity: .85; transform: scale(1.07); } }
+  }
   @media (max-width: 760px) { right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); width: calc(100% - 24px); max-width: none; max-height: 35%; overflow-y: auto; z-index: ${props => props.$inspectorWidth ? 10 : 20}; }
 `;
 const AviasalesPanel = styled.aside`

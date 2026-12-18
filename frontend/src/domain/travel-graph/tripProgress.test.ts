@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { hasRenderableRoute, type BackendTravelGraph } from './backendGraph';
-import { tripProgress, visibleTripGraph } from './tripProgress';
+import { selectRoute, tripProgress, visibleTripGraph } from './tripProgress';
 
 const graph: BackendTravelGraph = {
   schemaVersion: '1.0.0', graphId: 'trip',
@@ -26,4 +26,33 @@ describe('progressive route', () => {
     expect(tripProgress(next).complete).toBe(false);
     expect(tripProgress({ ...next, selections: { ...next.selections, transport: [...next.selections.transport, { stageId: 'second', edgeId: 'e2', optionId: 'o2' }] } }).complete).toBe(true);
   });
+});
+
+it('requires a decision for an optional branch and allows explicitly skipping it', () => {
+  const withOptional: BackendTravelGraph = {
+    ...graph,
+    extensions: { routeChoiceGroups: [{
+      id: 'detour', required: false, options: [
+        { id: 'via-c', stageIds: ['second'] },
+        { id: 'removed', stageIds: ['missing'] },
+      ],
+    }] },
+  };
+  expect(tripProgress(withOptional).pending).toBe(true);
+  expect(selectRoute(withOptional, 'detour', 'removed')).toBe(withOptional);
+  const skipped = selectRoute(withOptional, 'detour', null);
+  expect(tripProgress(skipped).pending).toBe(false);
+  expect(tripProgress(skipped).stages.map(stage => stage.id)).toEqual(['first']);
+});
+
+it('does not open a partial route when two decisions disagree on a shared leg', () => {
+  const conflicting: BackendTravelGraph = {
+    ...graph,
+    extensions: { routeChoiceGroups: [
+      { id: 'one', options: [{ id: 'include', stageIds: ['first'] }, { id: 'exclude', stageIds: ['second'] }] },
+      { id: 'two', options: [{ id: 'include', stageIds: ['first'] }, { id: 'exclude', stageIds: ['second'] }] },
+    ] },
+  };
+  const chosen = selectRoute(selectRoute(conflicting, 'one', 'include'), 'two', 'exclude');
+  expect(tripProgress(chosen)).toMatchObject({ pending: true, conflict: true, stages: [] });
 });

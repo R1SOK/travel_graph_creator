@@ -58,7 +58,7 @@ describe('projectBackendGraph', () => {
 
   it('explains that a date is required before searching a stage', () => {
     const projected = projectBackendGraph({ ...graph, stages: [{ ...graph.stages[0], departureDate: null }] });
-    expect(projected.edges[0].data?.connectionSummary).toBe('Укажите дату поездки в чате');
+    expect(projected.edges[0].data?.connectionSummary).toBe('Выбрать дату поездки');
   });
 
   it('marks a destination confirmed only while an incoming stage is confirmed', () => {

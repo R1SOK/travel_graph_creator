@@ -50,3 +50,24 @@ def test_confirmed_city_keeps_its_connected_stage_when_model_omits_it():
     assert [node['id'] for node in result['nodes']] == ['city_samara', 'city_phuket']
     assert [item['id'] for item in result['stages']] == [old_stage['id']]
     assert validate_travel_draft_semantics(result, previous_draft=previous) == []
+
+
+def test_repeated_visit_survives_deletion_before_model_enrichment():
+    draft = make_valid_draft()
+    second_visit = {**draft['nodes'][1], 'id': 'second_phuket'}
+    draft['nodes'].append(second_visit)
+    draft['stages'].append({
+        **draft['stages'][0], 'id': 'stage_second_phuket', 'toCityNodeId': 'second_phuket',
+        'transportIntents': [make_transport_intent('intent_second_phuket')],
+    })
+    prior = deepcopy(draft)
+    prior['nodes'] = [prior['nodes'][0], second_visit]
+    prior['stages'] = [prior['stages'][-1]]
+    source = {'extensions': {'manualEdits': {'deletedCities': [
+        {'id': 'city_phuket', 'name': 'Пхукет', 'country': 'Таиланд', 'byIdOnly': True},
+    ]}}}
+
+    for previous in [prior, None]:
+        result = apply_manual_draft_edits(draft, source, previous)
+        assert [node['id'] for node in result['nodes']] == ['city_samara', 'second_phuket']
+        assert [stage['id'] for stage in result['stages']] == ['stage_second_phuket']

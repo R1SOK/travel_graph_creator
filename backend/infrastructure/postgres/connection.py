@@ -45,6 +45,9 @@ async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.execute(text("SELECT 1"))
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(text(
+            "ALTER TABLE travel_chats ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 1"
+        ))
 
 
 async def dispose_db() -> None:

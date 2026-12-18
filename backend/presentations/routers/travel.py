@@ -15,6 +15,7 @@ from contracts.stream import (
 )
 from contracts.travel import TravelStreamRequest
 from contracts.vibe import Ideas, Places, VibeRequest
+from domain.travel_planner.active_route import resolve_route
 from domain.travel_planner.errors import TravelPlannerError
 from presentations.dependencies import TravelStreamServiceDep
 
@@ -88,7 +89,9 @@ async def enrich_graph(payload: EnrichRequest) -> dict[str, Any]:
         raise HTTPException(status_code=503, detail="Поиск Tutu отключён")
     if travel_schema_validator.validate_graph(payload.graph):
         raise HTTPException(status_code=422, detail="Некорректный маршрут")
-    stages = payload.graph.get("stages", [])
+    stages, active_city_ids, pending_route = resolve_route(payload.graph)
+    if pending_route:
+        raise HTTPException(status_code=409, detail="Сначала выберите ветку маршрута")
     selections = payload.graph.get("selections", {}).get("transport", [])
     complete = bool(stages) and all(
         any(choice.get("stageId") == stage.get("id") and any(
@@ -104,6 +107,8 @@ async def enrich_graph(payload: EnrichRequest) -> dict[str, Any]:
         city = next((node for node in payload.graph.get("nodes", []) if node.get("type") == "city" and node.get("id") == payload.city_id), None)
         if not city:
             raise HTTPException(status_code=404, detail="Город не найден")
+        if payload.city_id not in active_city_ids:
+            raise HTTPException(status_code=409, detail="Город вне выбранной ветки маршрута")
         visit = city.get("visit") or {}
         if not visit.get("arriveOn") or not visit.get("departOn") or not visit.get("nights"):
             raise HTTPException(status_code=422, detail="Укажите даты проживания")

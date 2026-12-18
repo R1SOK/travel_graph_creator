@@ -1,7 +1,7 @@
-import type { BackendCityNode, BackendStage, BackendTravelGraph } from './backendGraph';
+import type { BackendCityNode, BackendStage, BackendTravelGraph, RouteChoiceGroup } from './backendGraph';
 
 export type ManualGraphEdits = {
-  deletedCities: Array<{ id: string; name: string; country?: string | null }>;
+  deletedCities: Array<{ id: string; name: string; country?: string | null; byIdOnly?: boolean }>;
   addedStages: Array<{ stage: BackendStage; from: BackendCityNode; to: BackendCityNode }>;
   confirmedCityIds: string[];
   confirmedCities: BackendCityNode[];
@@ -10,16 +10,15 @@ export type ManualGraphEdits = {
 
 type DraftNode = { id: string; name?: string; country?: string | null; [key: string]: unknown };
 type DraftStage = { id: string; fromCityNodeId: string; toCityNodeId: string; [key: string]: unknown };
-type DraftGroup = { options?: Array<{ stageIds?: string[]; [key: string]: unknown }>; [key: string]: unknown };
-type PlanningDraft = { nodes?: DraftNode[]; stages?: DraftStage[]; routeChoiceGroups?: DraftGroup[]; [key: string]: unknown };
+type PlanningDraft = { nodes?: DraftNode[]; stages?: DraftStage[]; routeChoiceGroups?: RouteChoiceGroup[]; [key: string]: unknown };
 
 export function manualEdits(graph: BackendTravelGraph): ManualGraphEdits {
   const value = graph.extensions?.manualEdits as Partial<ManualGraphEdits> | undefined;
   return { deletedCities: Array.isArray(value?.deletedCities) ? value.deletedCities : [], addedStages: Array.isArray(value?.addedStages) ? value.addedStages : [], confirmedCityIds: Array.isArray(value?.confirmedCityIds) ? value.confirmedCityIds : [], confirmedCities: Array.isArray(value?.confirmedCities) ? value.confirmedCities : [], confirmedStages: Array.isArray(value?.confirmedStages) ? value.confirmedStages : [] };
 }
 const normalize = (value?: string | null) => (value ?? '').trim().toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
-function isDeleted(city: { id: string; name?: string; country?: string | null }, edits: ManualGraphEdits) {
-  return edits.deletedCities.some(item => normalize(item.name) === normalize(city.name) && (!item.country || !city.country || normalize(item.country) === normalize(city.country)));
+function samePlace(left: { name?: string; country?: string | null }, right: { name?: string; country?: string | null }) {
+  return normalize(left.name) === normalize(right.name) && (!left.country || !right.country || normalize(left.country) === normalize(right.country));
 }
 function makeStage(from: BackendCityNode, to: BackendCityNode, order: number, departureDate: string | null | undefined, id: string): BackendStage {
   return { id, fromCityNodeId: from.id, toCityNodeId: to.id, order, departureDate: departureDate || null, label: `${from.name} — ${to.name}`, required: true,
@@ -48,7 +47,7 @@ function syncDraft(graph: BackendTravelGraph): BackendTravelGraph {
   const tripIntent = draft.tripIntent && typeof draft.tripIntent === 'object' ? { ...draft.tripIntent as Record<string, unknown> } : undefined;
   const origins = new Set(cities.filter(city => city.extensions?.role === 'origin').map(city => city.id));
   if (tripIntent?.tripType === 'round_trip' && origins.size && !draftStages.some(stage => origins.has(stage.toCityNodeId))) tripIntent.tripType = draftStages.length > 1 ? 'multi_city' : 'one_way';
-  return { ...graph, extensions: { ...graph.extensions, routeChoiceGroups: groups, planningDraft: { ...draft, ...(tripIntent ? { tripIntent } : {}), nodes: draftNodes, stages: draftStages, routeChoiceGroups: groups } } };
+  return { ...graph, extensions: { ...graph.extensions, planningDraft: { ...draft, ...(tripIntent ? { tripIntent } : {}), nodes: draftNodes, stages: draftStages, routeChoiceGroups: groups } } };
 }
 
 /** Apply explicit edits to an incoming model snapshot, including responses started before the edit. */
@@ -58,9 +57,14 @@ export function reconcileManualEdits(incoming: BackendTravelGraph, current?: Bac
   if (!edits.deletedCities.length && !edits.addedStages.length && !edits.confirmedCityIds.length && !edits.confirmedStages.length) return incoming;
   const pinnedStages = [...edits.addedStages, ...edits.confirmedStages];
   const currentCities = current.nodes.filter((node): node is BackendCityNode => node.type === 'city');
-  let nodes = incoming.nodes.filter(node => node.type === 'city' ? !isDeleted(node, edits) : !edits.deletedCities.some(city => city.id === node.parentCityId));
+  const deletedIds = new Set(edits.deletedCities.map(city => city.id));
+  const distinctVisits = currentCities.filter(city => !deletedIds.has(city.id));
+  // Match a model-generated replacement by name only when there is no other known visit to that place.
+  const unambiguousRemovals = edits.deletedCities.filter(city => !city.byIdOnly && !distinctVisits.some(visit => samePlace(city, visit)));
+  const isDeleted = (city: BackendCityNode) => deletedIds.has(city.id) || unambiguousRemovals.some(removed => samePlace(city, removed));
+  let nodes = incoming.nodes.filter(node => node.type === 'city' ? !isDeleted(node) : !deletedIds.has(node.parentCityId));
   for (const city of [...edits.confirmedCities, ...pinnedStages.flatMap(pinned => [pinned.from, pinned.to])]) {
-    if (isDeleted(city, edits)) continue;
+    if (isDeleted(city)) continue;
     const existing = nodes.find(node => node.id === city.id);
     if (!existing) nodes = [...nodes, currentCities.find(item => item.id === city.id) ?? city];
     else if (existing.type !== 'city' || normalize(existing.name) !== normalize(city.name)) nodes = [...nodes.filter(node => node.id !== city.id), currentCities.find(item => item.id === city.id) ?? city];
@@ -93,7 +97,7 @@ export function reconcileManualEdits(incoming: BackendTravelGraph, current?: Bac
     }
   }
   const planningDraft = incomingDraft && draftNodes ? { ...incomingDraft, nodes: draftNodes } : incomingDraft;
-  return syncDraft({ ...incoming, nodes, stages, edges, selections: { transport, hotels }, extensions: { ...ext, manualEdits: edits,
+  return syncDraft({ ...incoming, nodes, stages, edges, selections: { ...incoming.selections, transport, hotels }, extensions: { ...ext, manualEdits: edits,
     ...(ext?.rejectedTransportOptions ? { rejectedTransportOptions: ext.rejectedTransportOptions.filter(item => stageIds.has(item.stageId)) } : {}),
     ...(ext?.visibleTransportOptions ? { visibleTransportOptions: keepKeys(ext.visibleTransportOptions, stageIds) } : {}),
     ...(ext?.aviasalesPrices ? { aviasalesPrices: keepKeys(ext.aviasalesPrices, stageIds) } : {}),
@@ -115,7 +119,8 @@ export function removeCity(graph: BackendTravelGraph, cityId: string): BackendTr
       addedStages.push({ from, to, stage: makeStage(from, to, incoming[0].order, incoming[0].departureDate ?? from.visit?.departOn, newId()) });
     }
   }
-  const nextEdits: ManualGraphEdits = { deletedCities: [...edits.deletedCities.filter(item => normalize(item.name) !== normalize(city.name)), { id: city.id, name: city.name, country: city.country }], addedStages, confirmedCityIds: edits.confirmedCityIds.filter(id => id !== cityId), confirmedCities: edits.confirmedCities.filter(item => item.id !== cityId), confirmedStages: edits.confirmedStages.filter(item => item.cityId !== cityId && item.from.id !== cityId && item.to.id !== cityId) };
+  const byIdOnly = graph.nodes.some(node => node.type === 'city' && node.id !== cityId && samePlace(node, city));
+  const nextEdits: ManualGraphEdits = { deletedCities: [...edits.deletedCities.filter(item => item.id !== cityId), { id: city.id, name: city.name, country: city.country, ...(byIdOnly ? { byIdOnly } : {}) }], addedStages, confirmedCityIds: edits.confirmedCityIds.filter(id => id !== cityId), confirmedCities: edits.confirmedCities.filter(item => item.id !== cityId), confirmedStages: edits.confirmedStages.filter(item => item.cityId !== cityId && item.from.id !== cityId && item.to.id !== cityId) };
   return reconcileManualEdits(graph, { ...graph, extensions: { ...graph.extensions, manualEdits: nextEdits } });
 }
 
@@ -182,7 +187,7 @@ export function reconcileConcurrentDecisions(incoming: BackendTravelGraph, curre
     nodes = [...nodes.filter(node => node.type !== 'hotel' || node.parentCityId !== cityId), ...current.nodes.filter(node => node.type === 'hotel' && node.parentCityId === cityId)];
     hotels = [...hotels.filter(item => item.cityNodeId !== cityId), ...now];
   }
-  return { ...incoming, nodes, edges, selections: { transport, hotels }, extensions: { ...incoming.extensions, rejectedTransportOptions: rejected } };
+  return { ...incoming, nodes, edges, selections: { ...incoming.selections, transport, hotels }, extensions: { ...incoming.extensions, rejectedTransportOptions: rejected } };
 }
 
 export function releaseDeletedCitiesForRequest(graph: BackendTravelGraph, message: string): BackendTravelGraph {

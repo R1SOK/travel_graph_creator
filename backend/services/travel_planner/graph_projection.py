@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
+from domain.travel_planner.active_route import carry_route_choices
 from infrastructure.models.prompts import PROMPT_VERSION
 
 
@@ -123,10 +124,12 @@ class DraftGraphProjector:
         if isinstance(extensions.get("rejectedTransportOptions"), list):
             extensions["rejectedTransportOptions"] = [item for item in extensions["rejectedTransportOptions"]
                 if isinstance(item, dict) and item.get("stageId") in unchanged_stage_ids]
+        groups = draft.get("routeChoiceGroups", [])
+        route_selections = carry_route_choices(source_graph, groups)
         extensions.update(
             {
                 "planningDraft": deepcopy(draft),
-                "routeChoiceGroups": deepcopy(draft.get("routeChoiceGroups", [])),
+                "routeChoiceGroups": deepcopy(groups),
                 "assumptions": deepcopy(draft.get("assumptions", [])),
                 "tripIntent": deepcopy(draft.get("tripIntent", {})),
             }
@@ -162,6 +165,7 @@ class DraftGraphProjector:
             "selections": {
                 "transport": transport_selections,
                 "hotels": hotel_selections,
+                **({"routes": route_selections} if route_selections else {}),
             },
             "meta": {
                 "providers": deepcopy(source_meta.get("providers", [])),

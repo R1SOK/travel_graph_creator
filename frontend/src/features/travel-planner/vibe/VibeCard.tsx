@@ -265,7 +265,7 @@ const Actions = styled.div`
     border: 0;
     border-radius: 9px;
     padding: 8px 11px;
-    background: #1767dc;
+    background: linear-gradient(120deg, var(--theme-accent, #1767dc), var(--theme-accent-end, #1767dc));
     color: white;
     font: inherit;
     font-weight: 600;

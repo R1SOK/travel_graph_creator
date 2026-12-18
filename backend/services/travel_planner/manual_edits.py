@@ -18,11 +18,24 @@ def apply_manual_draft_edits(draft: dict[str, Any], source_graph: dict[str, Any]
         return draft
     result = deepcopy(draft)
 
+    def same_place(left: dict[str, Any], right: dict[str, Any]) -> bool:
+        return _name(left.get('name')) == _name(right.get('name')) and (
+            not left.get('country') or not right.get('country') or _name(left['country']) == _name(right['country'])
+        )
+
+    deleted = [item for item in deleted if isinstance(item, dict)]
+    deleted_ids = {str(item.get('id')) for item in deleted}
+    previous_nodes = {str(node.get('id')): node for node in (previous_draft or {}).get('nodes', []) if isinstance(node, dict)}
+    distinct_visits = [
+        node for node in [*previous_nodes.values(), *source_graph.get('nodes', [])]
+        if isinstance(node, dict) and node.get('type') == 'city' and str(node.get('id')) not in deleted_ids
+    ]
+    unambiguous_removals = [item for item in deleted if not item.get('byIdOnly') and not any(same_place(item, visit) for visit in distinct_visits)]
+
     def removed(node: dict[str, Any]) -> bool:
-        return any(_name(node.get('name')) == _name(item.get('name')) and (not node.get('country') or not item.get('country') or _name(node.get('country')) == _name(item.get('country'))) for item in deleted if isinstance(item, dict))
+        return str(node.get('id')) in deleted_ids or any(same_place(node, item) for item in unambiguous_removals)
 
     nodes = [node for node in result.get('nodes', []) if isinstance(node, dict) and not removed(node)]
-    previous_nodes = {str(node.get('id')): node for node in (previous_draft or {}).get('nodes', []) if isinstance(node, dict)}
     endpoints = list(confirmed)
     for item in added:
         if isinstance(item, dict):

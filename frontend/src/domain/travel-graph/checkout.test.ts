@@ -71,3 +71,15 @@ describe('checkout', () => {
     expect(totals([row])[0].amount).toBe(125.1);
   });
 });
+
+it('shows a demo fare estimate without counting it or exposing a purchase link', () => {
+  const graph = trip();
+  const offer = graph.edges[0].options[0];
+  offer.bookability = 'not_bookable';
+  offer.extensions = { synthetic: true };
+  offer.price = { amount: 8200, currency: 'RUB', basis: 'search_total' };
+  const rows = checkoutItems(graph);
+  expect(rows[0]).toMatchObject({ price: { amount: 8200 }, counted: false, problem: expect.stringContaining('Демо-билет') });
+  expect(checkoutLinks(rows[0])).toEqual([]);
+  expect(totals(rows)).toEqual([{ amount: 300, currency: 'EUR' }]);
+});

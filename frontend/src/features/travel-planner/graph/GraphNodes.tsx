@@ -27,13 +27,14 @@ export function TravelLocationNode({ id, data, selected }: TravelGraphNodeProps)
   return (
     <NodeCard $status={data.status} $selected={selected} $highlighted={Boolean(data.highlighted)} $hasImage={hasImage} $introDelay={data.introDelayMs} $exiting={data.exiting} onAnimationEnd={() => updateNodeInternals(id)}>
       {([Position.Top, Position.Bottom, Position.Left, Position.Right] as const).map(position => (
-        <span key={position}>
+        <span key={position} className={`connector-wrap connector-${position}`}>
           <Handle id={`target-${position}`} position={position} type="target" isConnectable={false} style={{ pointerEvents: 'none' }} />
           <Handle id={`source-${position}`} position={position} type="source" isConnectable={isCity} className={isCity ? 'city-connector' : undefined}
             role={isCity ? 'button' : undefined} tabIndex={isCity ? 0 : -1} aria-label={isCity ? `Добавить действие к городу ${data.title}` : undefined}
-            title={isCity ? 'Нажмите для запроса или потяните к другому городу' : undefined}
+            aria-describedby={isCity ? `${id}-connector-${position}-tip` : undefined}
             onClick={event => { if (!isCity) return; event.stopPropagation(); data.onCityHandleClick?.(id, event.currentTarget.getBoundingClientRect()); }}
             onKeyDown={event => { if (isCity && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); event.stopPropagation(); data.onCityHandleClick?.(id, event.currentTarget.getBoundingClientRect()); } }} />
+          {isCity && <span id={`${id}-connector-${position}-tip`} role="tooltip" className="connector-tip"><strong>Добавить к маршруту</strong><span>Нажмите для запроса или перетащите к другому городу</span></span>}
         </span>
       ))}
       {isCity && <CityActions className="nodrag nopan" onPointerDown={event => event.stopPropagation()}>
@@ -73,7 +74,7 @@ export function TravelLocationNode({ id, data, selected }: TravelGraphNodeProps)
 
 const statusStyles = {
   candidate: css`
-    --accent: #146ff5;
+    --accent: var(--theme-accent, #146ff5);
     --accent-soft: #eaf3ff;
     --card-border: #b8d6ff;
   `,
@@ -138,6 +139,15 @@ const NodeCard = styled.article<{ $status: TravelNodeData['status']; $selected: 
   .city-connector { width: 12px; height: 12px; z-index: 3; cursor: crosshair; }
   .city-connector:hover, .city-connector:focus-visible { width: 18px; height: 18px; border-color: #146ff5; outline: 2px solid #d5e8ff; background: #eaf3ff; }
   .city-connector:hover::after, .city-connector:focus-visible::after { position: absolute; inset: 0; display: grid; place-items: center; color: #146ff5; content: '+'; font-size: 15px; line-height: 1; }
+  .connector-tip { position: absolute; z-index: 20; display: none; width: 220px; padding: 10px 12px; border: 1px solid #d5e5f8; border-radius: 12px; background: #fff; box-shadow: 0 8px 26px #1a3e6926; color: #465e7a; font-size: 12px; line-height: 1.4; pointer-events: none; }
+  .connector-tip strong, .connector-tip span { display: block; }
+  .connector-tip strong { margin-bottom: 3px; color: #1d395a; font-size: 12px; }
+  .city-connector:hover + .connector-tip, .city-connector:focus-visible + .connector-tip { display: block; }
+  .connector-top .connector-tip { bottom: calc(100% + 15px); left: 50%; transform: translateX(-50%); }
+  .connector-bottom .connector-tip { top: calc(100% + 15px); left: 50%; transform: translateX(-50%); }
+  .connector-left .connector-tip { right: calc(100% + 15px); top: 50%; transform: translateY(-50%); }
+  .connector-right .connector-tip { left: calc(100% + 15px); top: 50%; transform: translateY(-50%); }
+
 `;
 
 const CityActions = styled.div`

@@ -158,6 +158,7 @@ export function TransportEdge({ data, ...props }: TransportEdgeProps) {
       {!data.isHotel && <EdgeLabelRenderer>
         <EdgeShell ref={labelRef} className="nodrag nopan" data-transport-label data-preview={data.isPreview || undefined} $exiting={data.exiting} style={{ transform: `translate(-50%, -50%) translate(${cardX}px, ${cardY}px)`, zIndex: highlighted ? 5 : undefined }}>
         <EdgeCard
+          $needsDate={Boolean(data.needsDate)}
           $rejected={rejected}
           $muted={data.status === 'alternative' || data.status === 'unavailable'}
           $selected={selected}
@@ -167,7 +168,7 @@ export function TransportEdge({ data, ...props }: TransportEdgeProps) {
           role="button"
           tabIndex={data.exiting ? -1 : 0}
           aria-hidden={data.exiting || undefined}
-          aria-label={[data.label, data.from && data.to ? `${data.from} → ${data.to}` : ''].filter(Boolean).join(': ')}
+          aria-label={[data.label, data.from && data.to ? `${data.from} → ${data.to}` : '', data.needsDate ? 'Выбрать дату поездки' : ''].filter(Boolean).join(': ')}
           title="Перетащите карточку; нажмите, чтобы открыть детали"
           onPointerDown={startDrag}
           onPointerMove={drag}
@@ -217,7 +218,9 @@ const AnimatedLines = styled.g<{ $introDelay?: number; $exiting?: boolean; $high
   `}
   @media (prefers-reduced-motion: reduce) { &, .react-flow__edge-path { animation: none; transition: none; } }
 `;
-const EdgeCard = styled.div<{ $selected: boolean; $highlighted: boolean; $dragging: boolean; $rejected: boolean; $muted: boolean; $introDelay?: number }>`
+const datePulse = keyframes`0%, 100% { opacity: .35; transform: scale(1); } 50% { opacity: .85; transform: scale(1.055); }`;
+const EdgeCard = styled.div<{ $needsDate: boolean; $selected: boolean; $highlighted: boolean; $dragging: boolean; $rejected: boolean; $muted: boolean; $introDelay?: number }>`
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   width: 190px;
@@ -237,6 +240,13 @@ const EdgeCard = styled.div<{ $selected: boolean; $highlighted: boolean; $draggi
   user-select: none;
   transition: background-color 380ms cubic-bezier(.2, .8, .2, 1), border-color 380ms cubic-bezier(.2, .8, .2, 1), color 380ms cubic-bezier(.2, .8, .2, 1), box-shadow 380ms cubic-bezier(.2, .8, .2, 1);
   ${props => props.$introDelay !== undefined && css`animation: ${cardArrive} 560ms cubic-bezier(.16, 1, .3, 1) ${props.$introDelay + 190}ms backwards;`}
+  ${props => props.$needsDate && css`
+    border-color: #146ff5;
+    box-shadow: 0 0 0 2px #146ff538, 0 5px 14px #146ff52b;
+    small { color: #0756c9; font-weight: 700; }
+    &::before { content: ''; position: absolute; inset: -4px; border: 2px solid #146ff5; border-radius: 12px; pointer-events: none; opacity: .45; }
+    @media (prefers-reduced-motion: no-preference) { &::before { animation: ${datePulse} 1.8s cubic-bezier(.4, 0, .2, 1) infinite; } }
+  `}
   @media (prefers-reduced-motion: reduce) { animation: none; transition: none; }
 
   &:focus-visible {

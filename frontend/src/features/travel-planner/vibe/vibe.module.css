@@ -565,3 +565,7 @@
     transform: scale(0.98);
   }
 }
+
+/* Starter and route controls inherit the active trip palette. */
+.starter header button, .starter .control, .launch { color: var(--theme-accent, #125cc2); }
+.starter strong svg { color: var(--theme-accent, #1768e8); }

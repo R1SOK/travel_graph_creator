@@ -169,13 +169,15 @@ export function InspectorDrawer({ node, transport, onClose, onDecision, onHotelD
           <div><Eyebrow>Билеты Tutu</Eyebrow><h2>{transport.label}</h2></div>
           <IconButton aria-label="Закрыть" onClick={onClose}><X size={17} /></IconButton>
         </DrawerHeader>
-        <TransportLead>Конкретные предложения на выбранную дату. Цена и наличие могут измениться на странице оформления.</TransportLead>
+        <TransportLead>{transport.options?.some(option => option.synthetic)
+          ? 'Туту не нашёл билетов. Демо-варианты показывают примерное время и стоимость для планирования.'
+          : 'Конкретные предложения на выбранную дату. Цена и наличие могут измениться на странице оформления.'}</TransportLead>
         <OfferList ref={offerListRef} onScroll={event => { offerScroll.current = { key: offerListKey, top: event.currentTarget.scrollTop }; }}>
           {transport.options?.slice().sort((left, right) => Number(right.choice?.optionId === transport.choice?.optionId) - Number(left.choice?.optionId === transport.choice?.optionId)).map(option => {
             const departure = displayTime(option.departureAt);
             const arrival = displayTime(option.arrivalAt);
             return <OfferCard key={option.id} tabIndex={option.choice ? 0 : undefined} onMouseEnter={() => onHighlightChange?.(option.choice)} onMouseLeave={() => onHighlightChange?.()} onFocus={() => onHighlightChange?.(option.choice)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) onHighlightChange?.(); }}>
-            <OfferTop><div><OfferCarrier>{option.label}</OfferCarrier><OfferStatus $status={option.status ?? 'candidate'}>{offerStatusLabels[option.status ?? 'candidate']}</OfferStatus></div><OfferPrice><strong>{option.price || 'Цена уточняется'}</strong><span>по данным поиска</span></OfferPrice></OfferTop>
+            <OfferTop><div><OfferCarrier>{option.label}</OfferCarrier><OfferStatus $status={option.status ?? 'candidate'}>{offerStatusLabels[option.status ?? 'candidate']}</OfferStatus></div><OfferPrice><strong>{option.price || 'Цена уточняется'}</strong><span>{option.synthetic ? 'ориентир за всех' : 'по данным поиска'}</span></OfferPrice></OfferTop>
             <OfferSchedule>
               <div><small>Отправление</small><strong>{departure.time}</strong>{departure.date && <span>{departure.date}</span>}</div>
               <JourneyLength><span>{option.duration || 'В пути'}</span><div><i /><ArrowRight size={14} aria-hidden="true" /></div></JourneyLength>

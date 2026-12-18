@@ -96,3 +96,21 @@ describe('manual city edits', () => {
     expect(manualEdits(releaseDeletedCitiesForRequest(deleted, 'Не добавляй Бангкок')).deletedCities).toHaveLength(1);
   });
 });
+
+it('deletes only the addressed visit and retains the other visit and its choices after a stale response', () => {
+  const bangkok = graph.nodes.find(node => node.id === 'b')!;
+  const repeated: BackendTravelGraph = {
+    ...graph,
+    nodes: [...graph.nodes, { ...bangkok, id: 'later-b' }],
+    stages: [...graph.stages, { ...graph.stages[0], id: 'later', toCityNodeId: 'later-b', order: 2 }],
+    edges: [...graph.edges, { ...graph.edges[0], id: 'later-edge', stageId: 'later', toNodeId: 'later-b' }],
+    selections: { ...graph.selections, transport: [...graph.selections.transport, { stageId: 'later', edgeId: 'later-edge', optionId: 'op' }] },
+  };
+  const edited = removeCity(repeated, 'b');
+  for (const result of [edited, reconcileManualEdits(repeated, edited)]) {
+    expect(result.nodes.map(node => node.id)).toEqual(['m', 'p', 'later-b']);
+    expect(result.stages.map(stage => stage.id)).toEqual(['mp', 'later']);
+    expect(result.selections.transport).toEqual(repeated.selections.transport);
+  }
+  expect(manualEdits(removeCity(edited, 'later-b')).deletedCities.map(city => city.id)).toEqual(['b', 'later-b']);
+});

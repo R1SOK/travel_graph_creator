@@ -312,3 +312,59 @@ async def test_hotel_pagination_keeps_existing_results_and_updates_has_more():
     assert len([node for node in second['nodes'] if node['type'] == 'hotel']) == 14
     assert second['extensions']['hotelSearchPages']['city_phuket'] == {'page': 2, 'hasMore': False}
     assert TravelSchemaValidator().validate_graph(second) == []
+
+
+@pytest.mark.asyncio
+async def test_empty_transport_search_supplies_stable_demo_estimates_until_real_offers_return():
+    class EmptyThenAvailable(FakeTutuClient):
+        available = False
+
+        async def call_tool(self, name, arguments):
+            if self.available:
+                return await super().call_tool(name, arguments)
+            return {"offers": [], "meta": {"total_matched": 0, "has_more": False}}
+
+    draft = make_valid_draft()
+    draft["stages"][0]["transportIntents"] = [make_transport_intent("bus-intent", "bus")]
+    graph = draft_graph_projector.project(draft=draft, source_graph={}, stream_id=UUID(int=1))
+    provider = EmptyThenAvailable()
+    enricher = TutuGraphEnricher(client=provider)
+    first = await enricher.enrich(graph)
+    second = await enricher.enrich(first)
+    assert first["edges"] == second["edges"]
+    assert TravelSchemaValidator().validate_graph(first) == []
+    demo = next(edge for edge in first["edges"] if edge["sourceMeta"]["provider"] == "demo")
+    assert len(demo["options"]) == 2
+    for option in demo["options"]:
+        assert option["price"]["currency"] == "RUB"
+        assert 1000 <= option["price"]["amount"] <= 4000
+        assert option["extensions"]["synthetic"]
+        assert option["bookability"] == "not_bookable"
+        assert "booking" not in option and "providerRefs" not in option
+
+    two_people = await enricher.enrich({**graph, "tripContext": {"adults": 2}})
+    larger_party = next(edge for edge in two_people["edges"] if edge["sourceMeta"]["provider"] == "demo")
+    assert larger_party["options"][0]["price"]["amount"] > demo["options"][0]["price"]["amount"]
+
+    provider.available = True
+    refreshed = await enricher.enrich(first)
+    assert len(refreshed["edges"]) == 1
+    assert refreshed["edges"][0]["sourceMeta"]["provider"] == "tutu-mcp"
+    assert refreshed["edges"][0]["options"][0]["providerOfferId"] == "bus-offer-1"
+
+
+@pytest.mark.asyncio
+async def test_failed_or_partial_transport_search_does_not_create_demo_tickets():
+    class Unavailable:
+        async def call_tool(self, name, arguments):
+            raise TimeoutError("Provider unavailable")
+
+    class Partial:
+        async def call_tool(self, name, arguments):
+            return {"offers": [], "meta": {"total_matched": 0, "has_more": True}}
+
+    draft = make_valid_draft()
+    graph = draft_graph_projector.project(draft=draft, source_graph={}, stream_id=UUID(int=1))
+    for provider in [Unavailable(), Partial()]:
+        result = await TutuGraphEnricher(client=provider).enrich(graph)
+        assert not any(edge.get("sourceMeta", {}).get("provider") == "demo" for edge in result["edges"])

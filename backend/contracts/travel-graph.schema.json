@@ -20,7 +20,36 @@
     "edges": { "type": "array", "items": { "$ref": "#/$defs/transportEdge" } },
     "selections": { "$ref": "#/$defs/selections" },
     "meta": { "$ref": "#/$defs/meta" },
-    "extensions": { "type": "object", "additionalProperties": true }
+    "extensions": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "routeChoiceGroups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "options"],
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "label": { "type": "string" },
+              "required": { "type": "boolean" },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["id", "stageIds"],
+                  "properties": {
+                    "id": { "$ref": "#/$defs/id" },
+                    "label": { "type": "string" },
+                    "stageIds": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/id" } }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   },
   "$defs": {
     "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[A-Za-z0-9._:-]+$" },
@@ -461,6 +490,18 @@
       "additionalProperties": false,
       "required": ["transport", "hotels"],
       "properties": {
+        "routes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["groupId", "optionId"],
+            "properties": {
+              "groupId": { "$ref": "#/$defs/id" },
+              "optionId": { "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] }
+            }
+          }
+        },
         "transport": {
           "type": "array",
           "items": {

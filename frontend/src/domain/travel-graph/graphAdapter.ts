@@ -19,6 +19,11 @@ const modeLabels: Record<string, string> = {
   ferry: 'паром', car: 'автомобиль', local_transfer: 'трансфер', other: 'переезд',
 };
 
+function offerLabel(mode: string, option?: BackendTransportOption) {
+  const label = option?.carriers?.join(', ') || modeLabels[mode] || 'переезд';
+  return option?.extensions?.synthetic ? `Демо · ${label}` : label;
+}
+
 function formatMoney(money?: Money | null): string | undefined {
   if (!money || money.amount <= 0 || !Number.isFinite(money.amount)) return undefined;
   const formatted = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(money.amount);
@@ -175,7 +180,7 @@ export function projectBackendGraph(graph: BackendTravelGraph, exitingStageId?: 
           stageId: stage.id,
           from: cityNames.get(stage.fromCityNodeId), to: cityNames.get(stage.toCityNodeId),
           detail: stage.departureDate || undefined,
-          connectionSummary: stage.departureDate ? 'Варианты ещё не загружены' : 'Укажите дату поездки в чате',
+          connectionSummary: stage.departureDate ? 'Варианты ещё не загружены' : 'Выбрать дату поездки',
           status: stage.required === false ? 'alternative' : 'candidate',
           mode: intent?.mode === 'avia' ? 'plane' : 'transfer',
         },
@@ -209,8 +214,8 @@ export function projectBackendGraph(graph: BackendTravelGraph, exitingStageId?: 
       target: edge.toNodeId,
       type: 'transport',
       data: {
-        label: option?.carriers?.join(', ') || modeLabels[edge.mode] || 'переезд',
-        recommendation: choice ? curated.get(edge.stageId)?.labels[`${edge.id}:${option?.id}`] : undefined,
+        label: offerLabel(edge.mode, option),
+        recommendation: choice && !option?.extensions?.synthetic ? curated.get(edge.stageId)?.labels[`${edge.id}:${option?.id}`] : undefined,
         stageId: edge.stageId, branchIndex: edgeIndex, exiting, labelGroup: stagesWithConnections.has(edge.stageId) ? undefined : edge.stageId,
         from: cityNames.get(edge.fromNodeId), to: cityNames.get(edge.toNodeId),
         price: formatMoney(option?.price),
@@ -218,14 +223,15 @@ export function projectBackendGraph(graph: BackendTravelGraph, exitingStageId?: 
         status: choice ? transportStatus(graph, choice) : unavailable ? 'unavailable' : 'candidate',
         choice,
         mode: edge.mode === 'avia' ? 'plane' : 'transfer',
-        connectionSummary: unavailable ? 'Предложения не найдены' : edge.mode === 'avia' ? flightSummary(option) : undefined,
+        connectionSummary: unavailable ? 'Предложения не найдены' : option?.extensions?.synthetic ? 'Цена ориентировочная' : edge.mode === 'avia' ? flightSummary(option) : undefined,
         labelOffset: (edgeIndex - (siblingCount - 1) / 2) * (stagesWithConnections.has(edge.stageId) ? 210 : 44),
         options: [...edge.options]
           .sort((left, right) => left.rank - right.rank)
           .filter(item => !selectedByStage.has(edge.stageId) || selectedByStage.get(edge.stageId)?.optionId === item.id)
           .map(item => ({
             id: item.id,
-            label: item.carriers?.join(', ') || modeLabels[edge.mode] || 'Tutu',
+            label: offerLabel(edge.mode, item),
+            synthetic: item.extensions?.synthetic,
             price: formatMoney(item.price),
             duration: formatDuration(item.durationMin),
             departureAt: item.departureAt,
@@ -236,7 +242,7 @@ export function projectBackendGraph(graph: BackendTravelGraph, exitingStageId?: 
             fallbackUrl: tutuUrl(item.booking?.fallbackUrl),
             segments: edge.mode === 'avia' && item.extensions?.segmentDetailsAvailable !== false ? item.segments : undefined,
             connections: edge.mode === 'avia' ? flightConnections(item.segments) : undefined,
-            connectionSummary: edge.mode === 'avia' ? flightSummary(item) : undefined,
+            connectionSummary: edge.mode === 'avia' && !item.extensions?.synthetic ? flightSummary(item) : undefined,
             displayedOnGraph: branches.some(branch => branch.edge.id === edge.id && branch.option?.id === item.id),
             choice: { stageId: edge.stageId, edgeId: edge.id, optionId: item.id },
             status: transportStatus(graph, { stageId: edge.stageId, edgeId: edge.id, optionId: item.id }),

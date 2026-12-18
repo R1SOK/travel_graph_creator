@@ -5,6 +5,7 @@ from typing import Any
 
 from loguru import logger
 
+from domain.travel_planner.active_route import resolve_route
 from infrastructure.aviasales.client import AviasalesMcpClient
 from services.travel_planner.enrichment import TutuGraphEnricher
 
@@ -22,7 +23,8 @@ class TravelProviders:
         if hotels or self.aviasales is None:
             return result
         selected = {x.get("stageId") for x in result.get("selections", {}).get("transport", [])}
-        active = next((s for s in sorted(result.get("stages", []), key=lambda x: x.get("order", 0)) if s.get("id") not in selected), None)
+        stages, _, _ = resolve_route(result)
+        active = next((stage for stage in stages if stage["id"] not in selected), None)
         if not active or not active.get("departureDate"):
             return result
         edge = next((e for e in result.get("edges", []) if e.get("stageId") == active["id"] and e.get("mode") == "avia" and e.get("sourceMeta", {}).get("provider") == "tutu-mcp"), None)

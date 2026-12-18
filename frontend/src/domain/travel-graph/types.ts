@@ -50,6 +50,7 @@ export type TravelTransportOptionData = {
   choice?: TransportChoice;
   status?: GraphStatus;
   selfTransferNote?: string;
+  synthetic?: boolean;
 };
 
 export type TransportEdgeData = {
@@ -57,6 +58,7 @@ export type TransportEdgeData = {
   recommendation?: string[];
   onFindSimilar?: (choice: TransportChoice) => void;
   stageId?: string;
+  needsDate?: boolean;
   branchIndex?: number;
   segmentIndex?: number;
   introDelayMs?: number;

@@ -9,6 +9,9 @@ from typing import Any, Protocol
 
 from loguru import logger
 
+from domain.travel_planner.active_route import resolve_route
+from services.travel_planner.demo_transport import demo_transport_edge
+
 
 class TutuToolClient(Protocol):
     async def call_tool(
@@ -36,6 +39,9 @@ class TutuGraphEnricher:
         self._offers_per_search = offers_per_search
 
     async def enrich(self, graph: dict[str, Any], *, hotels: bool = False, city_id: str | None = None, hotel_page: int = 1) -> dict[str, Any]:
+        stages, active_city_ids, pending_route = resolve_route(graph)
+        if pending_route:
+            return graph
         enriched = deepcopy(graph)
         cities = {
             str(node["id"]): node
@@ -44,7 +50,6 @@ class TutuGraphEnricher:
         }
         jobs: list[tuple[str, str, Any]] = []
 
-        stages = sorted(enriched.get("stages", []), key=lambda stage: stage.get("order", 0))
         selected_ids = {item.get("stageId") for item in enriched.get("selections", {}).get("transport", [])}
         active_stage = next((stage for stage in stages if stage.get("id") not in selected_ids), None)
         for stage in ([] if hotels else ([active_stage] if active_stage else [])):
@@ -97,7 +102,7 @@ class TutuGraphEnricher:
                     ))
 
         for city in (cities.values() if hotels and (city_id is not None or (stages and active_stage is None)) else []):
-            if city_id is not None and city.get("id") != city_id:
+            if city["id"] not in active_city_ids or (city_id is not None and city["id"] != city_id):
                 continue
             intent = (city.get("extensions") or {}).get("hotelSearchIntent") or {}
             visit = city.get("visit") or {}
@@ -155,6 +160,29 @@ class TutuGraphEnricher:
                 enriched["nodes"].extend(result)
                 pages = enriched.setdefault("extensions", {}).setdefault("hotelSearchPages", {})
                 pages[entity_id] = {"page": hotel_page, "hasMore": has_more}
+
+        if active_stage and not hotels:
+            stage_id = active_stage["id"]
+            stage_edges = [edge for edge in enriched.get("edges", []) if edge["stageId"] == stage_id]
+            has_real_offers = any(edge["options"] and edge.get("sourceMeta", {}).get("provider") != "demo" for edge in stage_edges)
+            clean_empty = results and all(
+                isinstance(result, dict) and result["sourceMeta"].get("totalMatched") == 0
+                and not result["options"] and result["sourceMeta"]["page"] == 1
+                and not result["sourceMeta"]["partial"] and not result["sourceMeta"].get("hasMore")
+                for result in results
+            )
+            if has_real_offers or clean_empty:
+                enriched["edges"] = [edge for edge in enriched["edges"] if not (
+                    edge["stageId"] == stage_id and edge.get("sourceMeta", {}).get("provider") == "demo"
+                )]
+            if clean_empty and not has_real_offers:
+                rejected = (enriched.get("extensions") or {}).get("rejectedTransportOptions", [])
+                rejected_ids = {item["optionId"] for item in rejected if item["stageId"] == stage_id}
+                demo = demo_transport_edge(
+                    results[0], cities[active_stage["fromCityNodeId"]], cities[active_stage["toCityNodeId"]], rejected_ids,
+                )
+                if demo["options"]:
+                    enriched["edges"].append(demo)
 
         if provider_used:
             providers = enriched.setdefault("meta", {}).setdefault("providers", [])
@@ -262,7 +290,7 @@ class TutuGraphEnricher:
                 "provider": "tutu-mcp",
                 "page": last_page,
                 "partial": partial,
-                "totalMatched": meta.get("total_matched"),
+                "totalMatched": meta.get("total_matched", len(offers) if isinstance(payload.get("offers"), list) else None),
                 "hasMore": meta.get("has_more"),
                 "resolvedFrom": meta.get("from"),
                 "resolvedTo": meta.get("to"),

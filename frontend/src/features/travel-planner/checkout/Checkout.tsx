@@ -77,6 +77,8 @@ export function Checkout({ chat, graph, title, people, busy, onClose, onVibe, on
   const sums = totals(selected.map(r => r.item));
   const estimate = sums.map(money).join(' + ') || 'Цена уточняется';
   const excluded = selected.filter(r => !r.item.counted).length;
+  const demoCount = selected.filter(r => r.item.option?.extensions?.synthetic).length;
+  const unknownPrices = excluded - demoCount;
   const marked = selected.filter(r => r.marked).length;
   const next = rows.find(row => !row.marked && (row.loading || row.next >= 0));
   const pending = rows.filter(r => r.item.selected && !r.marked && !r.loading && !r.links.length);
@@ -109,6 +111,7 @@ export function Checkout({ chat, graph, title, people, busy, onClose, onVibe, on
             <ol className={css.list}>
               {rows.map((row, i) => {
                 const { item, links, search, visited, skipped, loading, error } = row;
+                const synthetic = item.option?.extensions?.synthetic;
                 const changing = item.type === 'transport' && editing === item.target;
                 const Icon = item.type === 'hotel' ? BedDouble : item.mode === 'avia' ? Plane : item.mode === 'bus' ? Bus : TrainFront;
                 const type = item.type === 'hotel' ? 'Проживание' : modes[item.mode ?? ''] || 'Транспорт';
@@ -120,7 +123,7 @@ export function Checkout({ chat, graph, title, people, busy, onClose, onVibe, on
                     <div className={css.name}><small>{i+1} · {type}</small><h2>{item.title}</h2></div>
                     {item.selected && <div className={css.price}>{item.price ? <>
                       <b>{money(item.price)}</b>
-                      <small>{item.price.basis === 'per_person' ? 'за место' : item.price.basis === 'stay_total' ? 'за проживание' : item.counted ? 'за этап' : 'вне суммы'}</small>
+                      <small>{synthetic ? 'ориентир за всех' : item.price.basis === 'per_person' ? 'за место' : item.price.basis === 'stay_total' ? 'за проживание' : item.counted ? 'за этап' : 'вне суммы'}</small>
                     </> : <small>Цена уточняется</small>}</div>}
                   </div>
                   <div className={css.details}>
@@ -139,7 +142,7 @@ export function Checkout({ chat, graph, title, people, busy, onClose, onVibe, on
                       edit(item);
                       if (item.type === 'transport' && item.selected && !item.problem) setEditing(changing ? undefined : item.target);
                       else onEdit(item);
-                    }}>{changing ? 'Отмена' : item.selected ? 'Изменить выбор' : item.type === 'hotel' ? 'Выбрать отель' : 'Выбрать билет'}</button>}
+                    }}>{changing ? 'Отмена' : synthetic ? 'Обновить поиск' : item.selected ? 'Изменить выбор' : item.type === 'hotel' ? 'Выбрать отель' : 'Выбрать билет'}</button>}
                     {item.type === 'hotel' && !item.selected && <button onClick={() => skip(item,!skipped)}>{skipped ? 'Вернуть выбор отеля' : 'Без проживания'}</button>}
                     {!busy && !loading && links.map((link, index) => <span className={css.action} key={index}>
                       {links.length > 1 && visited.includes(link.destination + index) && <Check size={15} aria-label="Переходили"/>}{linkTo(row, link)}
@@ -180,7 +183,8 @@ export function Checkout({ chat, graph, title, people, busy, onClose, onVibe, on
               <div className={css.total}><span>{excluded ? 'По известным ценам' : 'Ориентировочно'}</span>
                 <strong>{estimate}</strong>
               </div>
-              {!!excluded && <p>В сумму не вошли позиции без полной цены за всех путешественников ({excluded}).</p>}
+              {!!unknownPrices && <p>В сумму не вошли позиции без полной цены за всех путешественников ({unknownPrices}).</p>}
+              {!!demoCount && <p>Ориентировочная стоимость демо-билетов не входит в сумму ({demoCount}).</p>}
               {pending.length > 0 && <p className={css.warning}><CircleAlert size={14}/> Проверьте позиции без ссылки ({pending.length}).</p>}
               {storageError && <p role="alert">Не удалось сохранить отметки на этом устройстве.</p>}
               <div className={css.next} aria-live="polite">

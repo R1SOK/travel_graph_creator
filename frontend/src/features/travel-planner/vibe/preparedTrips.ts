@@ -1,6 +1,7 @@
 import type { BackendTravelGraph } from '@/domain/travel-graph/backendGraph';
 import { withIdea } from '@/domain/travel-graph/vibe';
 import { examples, type ExampleTripIdea } from './examples';
+import { themeForExample } from './themes';
 
 // The planner consumes the same draft for follow-up messages and provider searches.
 // Only the itinerary is prepared here: live availability and prices are never fabricated.
@@ -64,7 +65,7 @@ function prepareTrip(idea: ExampleTripIdea): BackendTravelGraph {
       departureDate: null, label: stage.label, required: true, extensions: { transportIntents: stage.transportIntents },
     })),
     edges: [], selections: { transport: [], hotels: [] }, meta,
-    extensions: { tripIntent, planningDraft, assumptions: planningDraft.assumptions },
+    extensions: { tripIntent, planningDraft, assumptions: planningDraft.assumptions, colorTheme: themeForExample(idea.id) },
   };
   return withIdea(graph, idea);
 }

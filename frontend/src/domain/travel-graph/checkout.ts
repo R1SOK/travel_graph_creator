@@ -1,5 +1,5 @@
 import type { BackendCityNode, BackendHotelNode, BackendTransportOption, BackendTravelGraph, Booking, Money } from './backendGraph';
-import { orderedStages } from './tripProgress';
+import { activeRoute } from './tripProgress';
 
 export type CheckoutItem = {
   id: string;
@@ -35,7 +35,9 @@ function knownPrice(price?: Money | null) {
 }
 
 export function checkoutItems(graph: BackendTravelGraph): CheckoutItem[] {
-  const cities = graph.nodes.filter((n): n is BackendCityNode => n.type === 'city');
+  const { stages, cityIds, pending } = activeRoute(graph);
+  if (pending) return [];
+  const cities = graph.nodes.filter((n): n is BackendCityNode => n.type === 'city' && cityIds.has(n.id));
   const city = (id: string) => cities.find(c => c.id === id);
   const party = graph.tripContext;
   const guests = [party?.adults, party?.children, party?.infants, party?.childrenAges];
@@ -69,20 +71,22 @@ export function checkoutItems(graph: BackendTravelGraph): CheckoutItem[] {
     });
   }
 
-  for (const stage of orderedStages(graph)) {
+  for (const stage of stages) {
     addStay(city(stage.fromCityNodeId));
     const choice = graph.selections.transport.find(t => t.stageId === stage.id);
     const edge = graph.edges.find(e => e.id === choice?.edgeId && e.stageId === stage.id &&
       e.fromNodeId === stage.fromCityNodeId && e.toNodeId === stage.toCityNodeId);
     const option = edge?.options.find(o => o.id === choice?.optionId);
+    const synthetic = option?.extensions?.synthetic === true;
     const context = edge?.searchContext;
     const mismatch = context && ((context.departureDate && stage.departureDate && context.departureDate !== stage.departureDate) ||
       (['adults', 'children', 'infants'] as const).some(k => context[k] != null && party?.[k] != null && context[k] !== party[k]));
     const problem = !choice ? (stage.required === false ? 'Необязательный этап' : 'Билет ещё не выбран')
+      : synthetic ? 'Демо-билет. Доступен только для планирования.'
       : !option || edge?.availability === 'unavailable' || option.bookability === 'not_bookable'
         ? 'Выбранный билет больше недоступен' : mismatch ? 'Изменились параметры поездки. Выберите билет заново.' : undefined;
-    let price = !problem ? knownPrice(option?.price) : undefined;
-    if (price && (edge?.mode === 'railway' || edge?.mode === 'etrain')) price = { ...price, basis: 'per_person' };
+    let price = !problem || (synthetic && !mismatch) ? knownPrice(option?.price) : undefined;
+    if (price && !synthetic && (edge?.mode === 'railway' || edge?.mode === 'etrain')) price = { ...price, basis: 'per_person' };
     const people = (party?.adults ?? 1) + (party?.children ?? 0) + (party?.infants ?? 0);
     const partyPrice = !problem && edge?.mode === 'railway' && !party?.infants && context?.adults != null &&
       context.adults + (context.children ?? 0) === people ? knownPrice(option?.extensions?.partyPriceFrom) : undefined;
@@ -93,8 +97,8 @@ export function checkoutItems(graph: BackendTravelGraph): CheckoutItem[] {
       id: 'transport:' + stage.id, type: 'transport', target: stage.id, option, mode: edge?.mode,
       title: from && to ? from + ' → ' + to : stage.label || 'Этап поездки',
       date: stage.departureDate, selected: !!choice, problem, price,
-      counted: (!!partyPrice && people > 1) || (price?.basis === 'search_total' && !(edge?.mode === 'bus' && party?.infants)) ||
-        (price?.basis === 'per_person' && people === 1),
+      counted: !synthetic && ((!!partyPrice && people > 1) || (price?.basis === 'search_total' && !(edge?.mode === 'bus' && party?.infants)) ||
+        (price?.basis === 'per_person' && people === 1)),
       version: JSON.stringify([choice?.edgeId, choice?.optionId, option?.providerOfferId, option?.departureAt, option?.arrivalAt, price?.amount, price?.currency, guests]),
       booking: option?.booking, ref: !problem ? option?.providerRefs?.checkoutRef : undefined,
       separate: option?.extensions?.selfTransfer || option?.bookability === 'separate_checkouts' || option?.booking?.kind === 'separate_orders',

@@ -84,7 +84,7 @@ export type BackendTransportOption = {
   arrivalAt: string;
   carriers?: string[];
   segments?: BackendFlightSegment[];
-  extensions?: { partyPriceFrom?: Money | null; segmentDetailsAvailable?: boolean; selfTransfer?: boolean; selfTransferNote?: string | null };
+  extensions?: { synthetic?: boolean; partyPriceFrom?: Money | null; segmentDetailsAvailable?: boolean; selfTransfer?: boolean; selfTransferNote?: string | null };
   booking?: Booking;
   providerRefs?: ProviderRefs;
 };
@@ -102,6 +102,13 @@ export type BackendTransportEdge = {
   sourceMeta?: { partial?: boolean; hasMore?: boolean; [key: string]: unknown };
 };
 
+export type RouteChoiceGroup = {
+  id: string;
+  label?: string;
+  required?: boolean;
+  options: Array<{ id: string; label?: string; stageIds: string[] }>;
+};
+
 export type BackendTravelGraph = {
   schemaVersion: string;
   graphId: string;
@@ -113,11 +120,13 @@ export type BackendTravelGraph = {
   stages: BackendStage[];
   edges: BackendTransportEdge[];
   selections: {
+    routes?: Array<{ groupId: string; optionId: string | null }>;
     transport: Array<{ stageId: string; edgeId: string; optionId: string }>;
     hotels: Array<{ cityNodeId: string; hotelNodeId: string }>;
   };
   meta?: { warnings?: Array<{ code: string; message: string; entityId?: string | null }> };
   extensions?: {
+    routeChoiceGroups?: RouteChoiceGroup[];
     rejectedTransportOptions?: Array<{ stageId: string; edgeId: string; optionId: string }>;
     visibleTransportOptions?: Record<string, string[]>;
     hotelSearchPages?: Record<string, { page: number; hasMore: boolean }>;

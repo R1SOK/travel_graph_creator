@@ -22,6 +22,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 
 import type { BackendTravelGraph } from '@/domain/travel-graph/backendGraph';
+import { tripProgress } from '@/domain/travel-graph/tripProgress';
 import { projectBackendGraph, projectGraphWithOfferPreview } from '@/domain/travel-graph/graphAdapter';
 import { mergeGraphNodes } from '@/domain/travel-graph/graphState';
 import { sameTransportChoice, type TransportChoice, type TransportDecision } from '@/domain/travel-graph/transportDecisions';
@@ -82,6 +83,8 @@ export function TravelGraphCanvas({ graph, planning = false, animateInitial = tr
     () => {
       const needsPreview = graph && highlightedChoice && !baselineGraph.edges.some(edge => sameTransportChoice(edge.data?.choice, highlightedChoice));
       const projected = needsPreview ? projectGraphWithOfferPreview(graph, highlightedChoice, exitingStageId) : baselineGraph;
+      const progress = graph ? tripProgress(graph) : undefined;
+      const nextStage = progress?.stages[progress.nextIndex];
       const highlightedNodeIds = new Set(projected.edges.filter(edge => sameTransportChoice(edge.data?.choice, highlightedChoice)).flatMap(edge => [edge.source, edge.target]));
       const firstGraph = intro.current.graphId !== graph?.graphId;
       if (firstGraph) intro.current = { graphId: graph?.graphId, nodes: new Map(), edges: new Map() };
@@ -102,11 +105,11 @@ export function TravelGraphCanvas({ graph, planning = false, animateInitial = tr
         edges: projected.edges.map(edge => ({
           ...edge,
           zIndex: sameTransportChoice(edge.data?.choice, highlightedChoice) ? 2 : undefined,
-          data: edge.data ? { ...edge.data, highlighted: sameTransportChoice(edge.data.choice, highlightedChoice), introDelayMs: delayFor(intro.current.edges.get(edge.id)), onDecision, onFindSimilar, onSelect: () => onEdgeSelect(edge.data!) } : edge.data,
+          data: edge.data ? { ...edge.data, needsDate: Boolean(!planning && nextStage && !nextStage.departureDate && edge.data.stageId === nextStage.id && !edge.data.isHotel), highlighted: sameTransportChoice(edge.data.choice, highlightedChoice), introDelayMs: delayFor(intro.current.edges.get(edge.id)), onDecision, onFindSimilar, onSelect: () => onEdgeSelect(edge.data!) } : edge.data,
         })),
       };
     },
-    [graph, baselineGraph, highlightedChoice, animateInitial, exitingStageId, onEdgeSelect, onDecision, onFindSimilar, onHotelDecision, onHotelSearch, hotelDecisionDisabled, onCityRemove, onCityConfirm, onCityHandleClick],
+    [graph, baselineGraph, highlightedChoice, animateInitial, planning, exitingStageId, onEdgeSelect, onDecision, onFindSimilar, onHotelDecision, onHotelSearch, hotelDecisionDisabled, onCityRemove, onCityConfirm, onCityHandleClick],
   );
   const [nodes, setNodes] = useState<Node<TravelNodeData>[]>([]);
   const [flowInstance, setFlowInstance] = useState<ReactFlowInstance<Node<TravelNodeData>, Edge<TransportEdgeData>>>();
@@ -319,7 +322,7 @@ const Canvas = styled.section<{ $inspectorWidth: number; $previewPinned: boolean
   height: 100%;
   margin-right: ${props => props.$inspectorWidth ? props.$inspectorWidth + 24 : 0}px;
   overflow: hidden;
-  background: linear-gradient(180deg, #fbfcfe 0%, #f6f8fb 100%);
+  background: var(--theme-background, linear-gradient(180deg, #fbfcfe 0%, #f6f8fb 100%));
   @media (max-width: 760px) { margin-right: 0; .react-flow__controls { top: ${props => props.$previewPinned ? '76px' : '16px'}; } }
 
   .react-flow__minimap {
