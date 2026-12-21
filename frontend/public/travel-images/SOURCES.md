@@ -34,3 +34,10 @@
 - teriberka: Ninara, [File:Teriberka, Kola Peninsula, Russia (21086672244).jpg](https://commons.wikimedia.org/wiki/File:Teriberka,_Kola_Peninsula,_Russia_(21086672244).jpg), [CC BY 2.0](https://creativecommons.org/licenses/by/2.0).
 - baikal: Thomas D. Fischer, [File:Near Listvyanka and Lake Baikal 16.JPG](https://commons.wikimedia.org/wiki/File:Near_Listvyanka_and_Lake_Baikal_16.JPG), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0).
 - almaty: Matti Blume, [File:Shymbulak, Almaty (P1180203).jpg](https://commons.wikimedia.org/wiki/File:Shymbulak,_Almaty_(P1180203).jpg), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/deed.en).
+
+## Занятия в чекауте и разделе «На месте»
+
+Миниатюры в `activities/` взяты из [Wikimedia Commons](https://commons.wikimedia.org/).
+В [каталоге фотографий](../../src/features/travel-planner/vibe/photos.json) для каждого файла указаны автор, страница оригинала и лицензия. Их можно открыть и в приложении через значок ⓘ на фото. Интерфейс обрезает изображение под размер карточки. Условия лицензий фотографий сохраняются отдельно от лицензии кода.
+
+Фотографии загружаются с локального сервера. Для готовых занятий приложение ищет совпадение города и места. Для незнакомых мест оно подбирает иллюстрацию по теме занятия. Переписка и маршрут в Wikimedia не передаются.

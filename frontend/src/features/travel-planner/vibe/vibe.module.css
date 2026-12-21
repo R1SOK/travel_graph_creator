@@ -569,3 +569,5 @@
 /* Starter and route controls inherit the active trip palette. */
 .starter header button, .starter .control, .launch { color: var(--theme-accent, #125cc2); }
 .starter strong svg { color: var(--theme-accent, #1768e8); }
+
+.places article > figure { margin: -14px -18px 12px; }
