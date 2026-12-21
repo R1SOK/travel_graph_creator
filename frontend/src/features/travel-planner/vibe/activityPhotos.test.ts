@@ -1,40 +1,43 @@
 /// <reference types="node" />
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { examples } from './examples';
-import { activityPhoto, catalogue } from './activityPhotos';
+import { photoOptions } from './activityPhotos';
+import backups from './photos.json';
 
-it('ships local, credited photos for all prepared activities', () => {
-  const activities = examples.flatMap((idea) => idea.activities);
-  const pictures = activities.map(activityPhoto);
-  expect(new Set(pictures.map((p) => p.file)).size).toBe(activities.length);
-  for (const p of Object.values(catalogue)) {
-    expect(existsSync('public/travel-images/activities/' + p.file), p.file).toBe(true);
+it('ships only credited fallback illustrations and covers every prepared activity', () => {
+  const files = Object.values(backups).map((photo) => photo.url.split('/').pop());
+  expect(readdirSync('public/travel-images/activities').sort()).toEqual(files.sort());
+  for (const p of Object.values(backups)) {
+    expect(existsSync('public' + p.url), p.url).toBe(true);
+    expect(p.illustration).toBe(true);
     expect(p.source).toMatch(/^https:\/\/commons\.wikimedia\.org\/wiki\/File:/);
     expect(p.author).toBeTruthy();
     expect(p.license).toBeTruthy();
     expect(p.licenseUrl).toMatch(/^https:\/\//);
   }
+  for (const activity of examples.flatMap((idea) => idea.activities)) {
+    expect(photoOptions(activity).fallback).toBeDefined();
+  }
 });
 
-it('matches normalized city and place together and labels thematic fallbacks', () => {
+it('keeps the activity theme more specific than the offline fallback', () => {
   const place = {
-    city: '  СОЧИ ',
-    place: 'Дендрарий',
-    title: 'Выпить кофе',
+    city: 'Рим',
+    place: 'Площадь',
+    title: 'Попробовать пиццу',
     reason: '',
   };
-  expect(activityPhoto(place).file).toBe('sochi-2.jpg');
-  const other = activityPhoto({ ...place, city: 'Париж' });
-  expect(other.file).toBe('coffee.jpg');
-  expect(other.illustration).toBe(true);
-  expect(activityPhoto({ ...place, city: 'Рим', title: 'Попробовать пиццу' }).file).toBe('pizza.jpg');
-  expect(
-    activityPhoto({
-      ...place,
-      city: 'Рим',
-      title: 'Увидеть город',
-      place: 'Площадь',
-    }).illustration,
-  ).toBe(true);
+  expect(photoOptions(place)).toEqual({
+    theme: 'pizza',
+    fallback: backups.food,
+  });
+  expect(photoOptions({ ...place, title: 'ВЫПИТЬ КОФЕ' })).toEqual({
+    theme: 'coffee',
+    fallback: backups.coffee,
+  });
+  expect(photoOptions({ ...place, title: 'Увидеть город' })).toEqual({
+    theme: 'town',
+    fallback: backups.town,
+  });
 });
