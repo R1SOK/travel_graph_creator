@@ -1,6 +1,7 @@
+import { ActivityPhoto } from '../vibe/ActivityPhoto';
 import { TravelWait } from '../vibe/TravelIcon';
 import { useState } from 'react';
-import { currentIdea, destinations, savedActivities, vibeFlight } from '@/domain/travel-graph/vibe';
+import { activityId, currentIdea, destinations, mapLinks, savedActivities, vibeFlight } from '@/domain/travel-graph/vibe';
 import { curatedOffers } from '@/domain/travel-graph/offerSelection';
 import type { TransportChoice } from '@/domain/travel-graph/transportDecisions';
 import { formatAirportTime } from '@/domain/travel-graph/flightConnections';
@@ -101,10 +102,24 @@ export function Checkout({ chat, graph, title, people, busy, onClose, onVibe, on
             <div>
               <strong>Вайб поездки{idea ? ' · ' + idea.title : ''}</strong>
               {!idea && graph.extensions?.vibe && <p>{graph.extensions.vibe.summary}</p>}
-              {preview.length > 0 && <p>{places.length ? 'Сохранено' : 'Идеи на месте'} · {preview.map(a => a.place).join(' · ')}</p>}
+              {preview.length > 0 && <p>{places.length ? 'Сохранено' : 'Идеи на месте'} · {preview.length}</p>}
               <small>Занятия не входят в стоимость поездки.</small>
             </div>
             <button disabled={busy} onClick={onVibe}>{marked && marked === selected.length ? 'Я на месте' : 'Чем заняться на месте'} <ArrowUpRight size={16}/></button>
+            {preview.length > 0 && (
+              <ul className={css.activities} aria-label={places.length ? 'Сохранённые занятия' : 'Идеи на месте'}>
+                {preview.map(activity => (
+                  <li key={activityId(activity)}>
+                    <ActivityPhoto activity={activity} />
+                    <a href={mapLinks(activity).map} target="_blank" rel="noopener noreferrer"
+                      aria-label={activity.place + ' на карте, ' + activity.city}>
+                      <span>{activity.title}<small>{activity.city} · {activity.place}</small></span>
+                      <ArrowUpRight size={16} aria-hidden />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>}
           {busy && <p role="status"><TravelWait label="Обновляем маршрут" /></p>}
           <div className={css.layout}>

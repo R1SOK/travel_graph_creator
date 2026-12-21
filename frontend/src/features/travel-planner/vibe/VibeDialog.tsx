@@ -1,3 +1,4 @@
+import { ActivityPhoto } from './ActivityPhoto';
 import { TravelIcon, TravelWait } from '@/features/travel-planner/vibe/TravelIcon';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -249,6 +250,7 @@ function Local({
           const links = mapLinks(a, address);
           return (
             <article key={activityId(a)}>
+              <ActivityPhoto activity={a} eager={!onlySaved} />
               <div className={css.placeHeading}>
                 <small>{a.place}</small>
                 <button

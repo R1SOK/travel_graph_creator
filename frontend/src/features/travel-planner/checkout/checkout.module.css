@@ -92,3 +92,42 @@
 }
 @keyframes settle { from { opacity: 0; transform: translateY(7px); } }
 @keyframes checked { 40% { transform: translateY(-3px); } }
+
+.activities {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: calc((100% - 24px) / 3);
+  flex: 0 0 100%;
+  min-width: 0;
+  gap: 12px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  padding: 4px 0;
+  scrollbar-width: thin;
+}
+.activities li {
+  border-radius: 12px;
+  background: white;
+  min-width: 0;
+  overflow: hidden;
+  scroll-snap-align: start;
+}
+.activities li > a {
+  width: 100%;
+  padding: 10px 12px;
+  text-align: left;
+  justify-content: space-between;
+  color: #192e4a;
+  line-height: 1.35;
+}
+.activities li > a:focus-visible { outline-offset: -3px; }
+.activities li > a svg { flex: none; color: #075bcc; }
+.activities li > a small { margin-top: 4px; font-size: 12px; font-weight: 400; }
+@media (max-width: 850px) {
+  .activities { grid-auto-columns: calc((100% - 12px) / 2); }
+}
+@media (max-width: 560px) {
+  .vibe { padding: 14px; gap: 4px; }
+  .activities { grid-auto-columns: 85%; }
+  .activities:has(> :only-child) { grid-auto-columns: 100%; }
+}

@@ -34,3 +34,11 @@
 - teriberka: Ninara, [File:Teriberka, Kola Peninsula, Russia (21086672244).jpg](https://commons.wikimedia.org/wiki/File:Teriberka,_Kola_Peninsula,_Russia_(21086672244).jpg), [CC BY 2.0](https://creativecommons.org/licenses/by/2.0).
 - baikal: Thomas D. Fischer, [File:Near Listvyanka and Lake Baikal 16.JPG](https://commons.wikimedia.org/wiki/File:Near_Listvyanka_and_Lake_Baikal_16.JPG), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0).
 - almaty: Matti Blume, [File:Shymbulak, Almaty (P1180203).jpg](https://commons.wikimedia.org/wiki/File:Shymbulak,_Almaty_(P1180203).jpg), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/deed.en).
+
+## Занятия в чекауте и разделе «На месте»
+
+Карточки запрашивают фото через `GET /v1/travel/activity-photo`. Для знакомых мест и тематических иллюстраций в [списке Commons](../../../backend/services/travel_planner/commons_files.json) сохранены только имена файлов. Для новых мест сервер ищет статью в [русской Википедии](https://www.mediawiki.org/wiki/API:Pageimages) по городу и названию места. Маршрут и переписка в запрос не попадают.
+
+[Wikimedia Commons](https://www.mediawiki.org/wiki/API:Imageinfo) возвращает ссылку на миниатюру, сведения об авторе и лицензии. Браузер загружает снимок с Wikimedia без заголовка Referer. Результат поиска хранится в памяти сервера до шести часов, неудачный запрос — минуту. Ключ API не требуется.
+
+В `activities/` хранятся десять резервных иллюстраций на случай недоступности API или миниатюры. Для них авторы и лицензии указаны в [каталоге](../../src/features/travel-planner/vibe/photos.json). Тематические снимки отмечены словом «Иллюстрация». Значок ⓘ на фото открывает сведения об авторе, оригинале и лицензии. Интерфейс кадрирует фото по размеру карточки.

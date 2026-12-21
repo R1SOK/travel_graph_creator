@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import AsyncIterable
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 from typing import Any, Literal
 from fastapi.sse import EventSourceResponse, ServerSentEvent
@@ -18,12 +18,22 @@ from contracts.vibe import Ideas, Places, VibeRequest
 from domain.travel_planner.active_route import resolve_route
 from domain.travel_planner.errors import TravelPlannerError
 from presentations.dependencies import TravelStreamServiceDep
+from services.travel_planner.activity_photos import Photo, activity_photo
 
 
 router = APIRouter(
     prefix="/v1/travel",
     tags=["travel"],
 )
+
+
+@router.get("/activity-photo")
+async def get_activity_photo(
+    city: str = Query(min_length=1, max_length=120),
+    place: str = Query(min_length=1, max_length=120),
+    theme: str = Query(default="town", max_length=32),
+) -> Photo | None:
+    return await activity_photo(city, place, theme)
 
 
 @router.post("/vibe")

@@ -1,0 +1,82 @@
+{
+  "coffee": {
+    "url": "/travel-images/activities/coffee.jpg",
+    "author": "Vee Satayamas",
+    "source": "https://commons.wikimedia.org/wiki/File:Cappuccino_in_original.jpg",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "illustration": true
+  },
+  "hike": {
+    "url": "/travel-images/activities/hike.jpg",
+    "author": "Paxson Woelber",
+    "source": "https://commons.wikimedia.org/wiki/File:Hiking_to_the_Ice_Lakes._San_Juan_National_Forest,_Colorado.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "illustration": true
+  },
+  "beach": {
+    "url": "/travel-images/activities/beach.jpg",
+    "author": "Art01852",
+    "source": "https://commons.wikimedia.org/wiki/File:Race_point_(308191326).jpg",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "illustration": true
+  },
+  "bike": {
+    "url": "/travel-images/activities/bike.jpg",
+    "author": "Roman Bonnefoy",
+    "source": "https://commons.wikimedia.org/wiki/File:Cycliste_%C3%A0_place_d%27Italie-Paris_crop.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "illustration": true
+  },
+  "boat": {
+    "url": "/travel-images/activities/boat.jpg",
+    "author": "Marc Ryckaert",
+    "source": "https://commons.wikimedia.org/wiki/File:Nile_Tour_Boat_R02.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "illustration": true
+  },
+  "town": {
+    "url": "/travel-images/activities/town.jpg",
+    "author": "Klugschnacker",
+    "source": "https://commons.wikimedia.org/wiki/File:Stralsund,_Altstadt_(2011-05-21)_4.JPG",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "illustration": true
+  },
+  "museum": {
+    "url": "/travel-images/activities/museum.jpg",
+    "author": "LuisCG11",
+    "source": "https://commons.wikimedia.org/wiki/File:Museo_Chileno_de_Arte_Precolombino_-_2020_-_10.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "illustration": true
+  },
+  "theatre": {
+    "url": "/travel-images/activities/theatre.jpg",
+    "author": "Diego Delso",
+    "source": "https://commons.wikimedia.org/wiki/File:Teatro_de_San_Carlos,_N%C3%A1poles,_Italia,_2023-03-25,_DD_184-186_HDR.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "illustration": true
+  },
+  "food": {
+    "url": "/travel-images/activities/food.jpg",
+    "author": "Yeong-Nam",
+    "source": "https://commons.wikimedia.org/wiki/File:%EA%B4%91%EC%9E%A5_%EC%8B%9C%EC%9E%A5.jpg",
+    "license": "CC BY-SA 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0",
+    "illustration": true
+  },
+  "sunrise": {
+    "url": "/travel-images/activities/sunrise.jpg",
+    "author": "Nick Harris",
+    "source": "https://commons.wikimedia.org/wiki/File:Spring_Lake,_New_Jersey_Beach_at_Sunrise.jpg",
+    "license": "CC BY 2.5",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.5",
+    "illustration": true
+  }
+}
