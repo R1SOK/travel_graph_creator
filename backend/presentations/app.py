@@ -33,6 +33,9 @@ def create_app() -> FastAPI:
 
     @app.on_event("shutdown")
     async def _shutdown():
+        from services.travel_planner.service import gigachat_planner_client
+
+        await gigachat_planner_client.finish_photo_cleanup()
         await dispose_db()
 
     return app

@@ -124,3 +124,69 @@ def test_manually_reviewed_credit_still_requires_license(api):
     assert photos._photo(info, True, name).author == "Roman Bonnefoy"
     del info["extmetadata"]["LicenseUrl"]
     assert photos._photo(info, True, name) is None
+
+
+@pytest.mark.asyncio
+async def test_wikidata_landscape_skips_vision_only_for_verified_city(monkeypatch):
+    article = {"title": "Дворец", "pageid": 13, "pageprops": {"wikibase_item": "Q13"},
+               "coordinates": [{"lat": 48.21, "lon": 16.37}], "pageimage": "Palace.jpg"}
+
+    async def pages(client, api, **params):
+        if api == photos.COMMONS:
+            return [image("Palace.jpg", width=1400, height=800), image(photos.FILES["town"])]
+        if "generator" in params:
+            return [article]
+        return [article, {"title": "Вена", "pageid": 14, "coordinates": [{"lat": 48.2, "lon": 16.36}]}]
+
+    async def get(client, url, *, params, **kwargs):
+        assert url == photos.WIKIDATA
+        assert params["entity"] == "Q13" and params["property"] == "P18"
+        return httpx.Response(200, request=httpx.Request("GET", url), json={"claims": {"P18": [
+            {"rank": "deprecated", "mainsnak": {"datavalue": {"value": "Old.jpg"}}},
+            {"rank": "normal", "mainsnak": {"datavalue": {"value": "Palace.jpg"}}}
+        ]}})
+
+    async def choose(*args):
+        pytest.fail("A confirmed photo should bypass the model")
+
+    monkeypatch.setattr(photos, "_pages", pages)
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    async with httpx.AsyncClient() as client:
+        result = await photos._lookup(client, "вена", "дворец", "town", choose)
+        assert result.selectedByWikidata and not result.selectedByVision
+        article["coordinates"][0]["lat"] = 58
+        assert (await photos._lookup(client, "вена", "дворец", "town", choose)).illustration
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply", [httpx.ReadTimeout("slow"), {"error": {}}, {"claims": {"P18": [
+    {"rank": "normal", "mainsnak": {"datavalue": {"value": "Map.svg"}}},
+    {"rank": "normal", "mainsnak": {"datavalue": {"value": "X.jpg|File:Y.jpg"}}},
+    {"rank": "normal", "mainsnak": {"datavalue": {"value": "Andrássy út Budapest 1896.jpg"}}},
+]}}])
+async def test_wikidata_errors_and_unsuitable_files_are_optional(monkeypatch, reply):
+    async def get(client, url, **kwargs):
+        if isinstance(reply, Exception):
+            raise reply
+        return httpx.Response(200, request=httpx.Request("GET", url), json=reply)
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    async with httpx.AsyncClient() as client:
+        assert await photos._wikidata_image(client, "Q13") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("qid,accepted", [("Q701662", True), ("Q42", False)])
+async def test_alias_must_resolve_to_same_entity(monkeypatch, qid, accepted):
+    async def get(client, url, **kwargs):
+        return httpx.Response(200, request=httpx.Request("GET", url), json={"search": [
+            {"id": "Q701662", "match": {"text": "Стефансплац"}, "label": "Штефансплац"}
+        ]})
+
+    async def pages(client, api, **kwargs):
+        return [{"title": "Штефансплац", "pageprops": {"wikibase_item": qid}}]
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    monkeypatch.setattr(photos, "_pages", pages)
+    async with httpx.AsyncClient() as client:
+        assert bool(await photos._alias_article(client, "стефансплац")) == accepted

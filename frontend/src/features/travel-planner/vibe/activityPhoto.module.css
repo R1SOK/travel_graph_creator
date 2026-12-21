@@ -58,3 +58,11 @@
   font-size: inherit;
   padding: 3px 0;
 }
+
+.loading {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: #355373;
+  font-size: 13px;
+}

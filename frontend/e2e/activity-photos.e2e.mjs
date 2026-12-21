@@ -28,7 +28,7 @@ test('checkout photos, credits and saved activities survive API outages on deskt
   await page.getByRole('button', { name: 'Перейти к оформлению' }).click();
   const dialog = page.getByRole('dialog', { name: 'Оформление поездки' });
   const photos = dialog.locator('figure img');
-  await photos.first().waitFor();
+  await photos.nth(2).waitFor();
   assert.equal(await photos.count(), 3);
   assert.equal(
     await photos.evaluateAll(async (imgs) => {
@@ -58,7 +58,7 @@ test('checkout photos, credits and saved activities survive API outages on deskt
     .getByRole('dialog')
     .filter({ hasText: 'Вайб поездки' })
     .filter({ has: page.locator('article') });
-  await local.locator('article img').first().waitFor();
+  await local.locator('article img').nth(2).waitFor();
   assert.equal(await local.locator('article img').count(), 3);
   await local.getByRole('button', { name: 'Сохранить — Парк Ататюрка' }).click();
   await local.getByRole('button', { name: 'Закрыть Вайб' }).click();
@@ -84,6 +84,7 @@ test('checkout uses remote photos with their credits and falls back on missing o
         license: 'CC BY 3.0',
         licenseUrl: 'https://creativecommons.org/licenses/by/3.0/',
         illustration: false,
+        selectedByVision: true,
       },
     });
   });
@@ -111,4 +112,5 @@ test('checkout uses remote photos with their credits and falls back on missing o
   );
   await dialog.getByLabel('Источник фото — Пляж Коньяалты').click();
   await dialog.getByRole('link', { name: /Beach photographer/ }).waitFor();
+  await dialog.getByText(/Фото выбрал GigaChat/).waitFor();
 });

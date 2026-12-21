@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     MODEL_TEMPERATURE: float = Field(default=0.1, validation_alias=AliasChoices("MODEL_TEMPERATURE", "GIGACHAT_TEMPERATURE"))
     MODEL_MAX_TOKENS: int = Field(default=12_000, validation_alias=AliasChoices("MODEL_MAX_TOKENS", "GIGACHAT_MAX_TOKENS"))
 
+    ACTIVITY_PHOTO_VISION: bool = False
     TRAVEL_STREAM_USE_MOCKS: bool = False
     TRAVEL_MAX_HISTORY_MESSAGES: int = 12
     TRAVEL_MAX_MESSAGE_CHARS: int = 10_000
