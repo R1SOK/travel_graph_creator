@@ -33,7 +33,13 @@ async def get_activity_photo(
     place: str = Query(min_length=1, max_length=120),
     theme: str = Query(default="town", max_length=32),
 ) -> Photo | None:
-    return await activity_photo(city, place, theme)
+    from settings.settings import settings
+
+    chooser = None
+    if settings.ACTIVITY_PHOTO_VISION and settings.MODEL_PROVIDER == "gigachat" and settings.MODEL_CREDENTIALS:
+        from services.travel_planner.service import gigachat_planner_client
+        chooser = gigachat_planner_client.choose_photo
+    return await activity_photo(city, place, theme, chooser)
 
 
 @router.post("/vibe")

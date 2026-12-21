@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '@/shared/api/client';
 import { Info } from 'lucide-react';
@@ -9,25 +9,50 @@ import css from './activityPhoto.module.css';
 export function ActivityPhoto({ activity, eager }: { activity: Activity; eager?: boolean }) {
   const { city, place } = activity;
   const { theme, fallback } = photoOptions(activity);
+  const figure = useRef<HTMLElement>(null);
+  const [nearby, setNearby] = useState(false);
+  useEffect(() => {
+    if (eager || nearby || !figure.current) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setNearby(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) setNearby(true);
+      },
+      { rootMargin: '400px' },
+    );
+    observer.observe(figure.current);
+    return () => observer.disconnect();
+  }, [eager, nearby]);
   const { data, isPending } = useQuery({
     queryKey: ['activity-photo', city, place, theme],
-    queryFn: async () => {
+    enabled: !!eager || nearby,
+    queryFn: async ({ signal }) => {
       const result = await apiClient.get<Photo | null>('/v1/travel/activity-photo', {
         params: { city, place, theme },
-        timeout: 6000,
+        signal,
+        timeout: 50000,
       });
       return result.data;
     },
     networkMode: 'always',
-    staleTime: (query) => (query.state.data?.url ? 6 * 60 * 60 * 1000 : 60000),
+    staleTime: (query) =>
+      query.state.data?.url && !query.state.data.illustration ? 6 * 60 * 60 * 1000 : 60000,
     retry: false,
   });
   const [failedUrl, setFailedUrl] = useState<string>();
-  if (isPending) return <figure className={css.photo} aria-hidden />;
-  const photo = data?.url && data.url !== failedUrl ? data : fallback;
-  if (failedUrl === fallback.url) return null;
+  if (isPending)
+    return (
+      <figure ref={figure} className={css.photo} aria-hidden>
+        <span className={css.loading}>Подбираем фото…</span>
+      </figure>
+    );
+  const photo: Photo = data?.url && data.url !== failedUrl ? data : fallback;
+  if (photo.url === failedUrl) return null;
   return (
-    <figure className={css.photo}>
+    <figure ref={figure} className={css.photo}>
       <img
         src={photo.url}
         referrerPolicy="no-referrer"
@@ -48,6 +73,7 @@ export function ActivityPhoto({ activity, eager }: { activity: Activity; eager?:
           <a href={photo.licenseUrl} target="_blank" rel="noopener noreferrer">
             {photo.license}
           </a>
+          {photo.selectedByVision && <span>Фото выбрал GigaChat · </span>}
           <span>Миниатюра с кадрированием</span>
         </div>
       </details>

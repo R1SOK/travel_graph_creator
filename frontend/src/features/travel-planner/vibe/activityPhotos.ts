@@ -1,7 +1,7 @@
 import type { Activity } from '@/domain/travel-graph/vibe';
 import photos from './photos.json';
 
-export type Photo = typeof photos.coffee;
+export type Photo = typeof photos.coffee & { selectedByVision?: boolean };
 
 // Prefer the activity over the venue when a new recommendation has no exact match.
 const themes: [RegExp, string, keyof typeof photos][] = [
